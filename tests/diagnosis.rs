@@ -570,7 +570,34 @@ fn conflict_free_selections_are_counted_for_forty_changes() {
     let free = 3u64.pow(20);
     assert_eq!(report.untested, Some(free));
     assert_eq!(report.conflicting, Some((1 << 40) - free));
-    assert_eq!(report.untested_by_size, None);
+    let counts = report.untested_by_size.unwrap();
+    assert_eq!(counts.iter().sum::<u64>(), free);
+    assert_eq!(counts[1], 40);
+    assert_eq!(counts[20], 1 << 20);
+    assert_eq!(counts[21], 0);
+}
+
+#[test]
+fn one_conflict_among_twenty_changes_with_two_evaluations() {
+    let base = Snapshot::new([("path", "original")]);
+    let changes = (0..20)
+        .map(|i| {
+            let mut work = base.fork(format!("c{i}"));
+            if i < 2 {
+                work.write("path", format!("version {i}"));
+            }
+            work.change()
+        })
+        .collect::<Vec<_>>();
+    let report = diagnose(&base, &changes, &Check::new("ok", |_| Ok(())), 2).unwrap();
+    assert_eq!(report.evaluated, 2);
+    assert_eq!(report.checks_run, 1);
+    assert_eq!(report.conflicting, Some(1 << 18));
+    assert_eq!(report.untested, Some(3 * (1 << 18) - 1));
+    let counts = report.untested_by_size.unwrap();
+    assert_eq!(counts[0], 0);
+    assert_eq!(counts[2], 189);
+    assert_eq!(counts[19], 2);
 }
 
 const N: usize = 5;

@@ -41,7 +41,7 @@
 //! assert_eq!(report.base, Some(Status::Pass));
 //! ```
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::Serialize;
@@ -54,14 +54,12 @@ use crate::{
 const NEXT_LIMIT: usize = 5;
 /// Largest selection whose proper subsets are enumerated for a proof.
 const MAX_PROOF_SIZE: usize = 16;
-/// Up to this many changes, untested selections are counted by enumeration.
-const ENUMERATE_LIMIT: usize = 20;
 /// Bit sets of changes fit into a `u64` up to this many changes.
 const BITSET_LIMIT: usize = 63;
 /// Search steps allowed without evaluating or proposing a selection.
 const IDLE_STEP_LIMIT: u64 = 1 << 22;
 /// Recursion steps allowed when counting conflict-free selections.
-const COUNT_WORK_LIMIT: u64 = 1 << 20;
+const COUNT_WORK_LIMIT: usize = 1 << 16;
 
 /// The result of evaluating one selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -90,7 +88,7 @@ impl fmt::Display for Status {
 pub struct ConflictDetail {
     /// The contested path.
     pub path: String,
-    /// `edit/edit`, `add/add` or `delete/edit`.
+    /// Display name of the observed [conflict kind](crate::ConflictKind).
     pub kind: String,
     /// The selected changes that touch the path, sorted by name.
     pub sides: Vec<String>,
@@ -206,6 +204,14 @@ impl fmt::Display for DiagnosisError {
                 change,
                 expected,
                 found,
+            } if expected == found => write!(
+                f,
+                "change {change} has a different base tree despite matching content fingerprint {found}"
+            ),
+            Self::BaseMismatch {
+                change,
+                expected,
+                found,
             } => write!(f, "change {change} is based on {found}, not {expected}"),
             Self::Compose(err) => write!(f, "composition failed: {err}"),
         }
@@ -272,6 +278,8 @@ struct Known {
     paths: BTreeMap<String, Vec<(Edit, BTreeSet<usize>)>>,
     /// Per change, the `(path id, group id)` pairs it belongs to.
     membership: Vec<Vec<(usize, usize)>>,
+    /// Cached neighbour masks for small selections.
+    neighbours: Vec<u64>,
 }
 
 impl Known {
@@ -299,6 +307,9 @@ impl Known {
                 }
             }
         }
+        if n <= BITSET_LIMIT {
+            self.neighbours = self.adjacency(n);
+        }
     }
 
     fn is_empty(&self) -> bool {
@@ -309,6 +320,9 @@ impl Known {
     fn conflicts(&self, selection: &[usize]) -> bool {
         if self.paths.is_empty() {
             return false;
+        }
+        if !self.neighbours.is_empty() {
+            return conflicting(mask(selection), &self.neighbours);
         }
         let mut hits: Vec<(usize, usize)> = selection
             .iter()
@@ -650,7 +664,7 @@ impl<'a> Search<'a> {
                     self.eval(&selection)?;
                 }
             }
-            Some(Status::Conflict) => {
+            Some(Status::Conflict) if !self.known.is_empty() => {
                 let mut seen = BTreeSet::new();
                 for seed in 0..self.n() {
                     if self.saturated() {
@@ -716,17 +730,15 @@ impl<'a> Search<'a> {
 
     /// Walk the proper supersets of `selection`, skipping known conflicts
     /// with everything above them.
-    fn supersets(&self, selection: &[usize], limit: usize) -> Supersets {
+    fn supersets(&mut self, selection: &[usize], limit: usize) -> Supersets {
         let extras: Vec<usize> = (0..self.n())
             .filter(|c| selection.binary_search(c).is_err())
             .collect();
         let mut stack = vec![(selection.to_vec(), 0usize)];
         let mut unknown = Vec::new();
-        let mut steps = 0u64;
         while let Some((current, from)) = stack.pop() {
             for (position, &extra) in extras.iter().enumerate().skip(from) {
-                steps = steps.saturating_add(1);
-                if steps > IDLE_STEP_LIMIT {
+                if !self.tick() {
                     return Supersets::TooMany;
                 }
                 let superset = with(&current, extra);
@@ -948,57 +960,41 @@ impl<'a> Search<'a> {
         let Some(total) = total else {
             return Counts::default();
         };
-        let adj = self.known.adjacency(n);
-        let tested: Vec<u64> = self
-            .records
-            .iter()
-            .filter(|(_, o)| o.status != Status::Conflict)
-            .map(|(s, _)| mask(s))
-            .collect();
-        let (untested, by_size) = if n <= ENUMERATE_LIMIT && !self.known.is_empty() {
-            let tested: HashSet<u64> = tested.into_iter().collect();
-            let mut by_size = vec![0u64; n.saturating_add(1)];
-            for selection in 0..total {
-                if conflicting(selection, &adj) || tested.contains(&selection) {
-                    continue;
-                }
-                if let Some(slot) = usize::try_from(selection.count_ones())
-                    .ok()
-                    .and_then(|size| by_size.get_mut(size))
-                {
-                    *slot = slot.saturating_add(1);
-                }
-            }
-            (Some(by_size.iter().sum()), Some(by_size))
-        } else if self.known.is_empty() {
-            let mut by_size: Vec<u64> = (0..=n).map(|k| binomial(n, k)).collect();
-            for selection in self.records.keys() {
-                if let Some(slot) = by_size.get_mut(selection.len()) {
-                    *slot = slot.saturating_sub(1);
-                }
-            }
-            (Some(by_size.iter().sum()), Some(by_size))
+        // A count is useful only if it can be computed cheaply. Never
+        // enumerate the power set just to describe an incomplete search.
+        let mut work = self.budget.saturating_mul(64).clamp(1024, COUNT_WORK_LIMIT);
+        let mut by_size = if self.known.is_empty() {
+            (0..=n).map(|k| binomial(n, k)).collect::<Vec<_>>()
+        } else if let Some(mut counts) =
+            count_independent(total - 1, &self.known.neighbours, &mut work)
+        {
+            counts.resize(n + 1, 0);
+            counts
         } else {
-            let mut work = 0;
-            let free = count_independent(total.wrapping_sub(1), &adj, &mut work);
-            let tested = u64::try_from(tested.len()).unwrap_or(u64::MAX);
-            (free.map(|free| free.saturating_sub(tested)), None)
+            return Counts {
+                total: Some(total),
+                ..Counts::default()
+            };
         };
-        let conflicting = untested.map(|untested| {
-            let tested = self
-                .records
-                .values()
-                .filter(|o| o.status != Status::Conflict)
-                .count();
-            total
-                .saturating_sub(untested)
-                .saturating_sub(u64::try_from(tested).unwrap_or(u64::MAX))
-        });
+        let mut checked = 0;
+        for (selection, outcome) in &self.records {
+            // If we inferred conflicts, the graph already excluded these
+            // selections. Otherwise count the observed conflicts once.
+            if outcome.status != Status::Conflict {
+                checked += 1;
+            } else if !self.known.is_empty() {
+                continue;
+            }
+            if let Some(slot) = by_size.get_mut(selection.len()) {
+                *slot = slot.saturating_sub(1);
+            }
+        }
+        let untested = by_size.iter().sum::<u64>();
         Counts {
             total: Some(total),
-            conflicting,
-            untested,
-            by_size,
+            conflicting: Some(total - untested - checked),
+            untested: Some(untested),
+            by_size: Some(by_size),
         }
     }
 
@@ -1066,29 +1062,35 @@ fn mask(selection: &[usize]) -> u64 {
     selection.iter().fold(0, |acc, c| acc | bit(*c))
 }
 
-fn bits(set: u64) -> impl Iterator<Item = usize> {
-    (0..64usize).filter(move |c| set & bit(*c) != 0)
+fn bits(mut set: u64) -> impl Iterator<Item = usize> {
+    std::iter::from_fn(move || {
+        if set == 0 {
+            return None;
+        }
+        let index = set.trailing_zeros() as usize;
+        set &= set - 1;
+        Some(index)
+    })
 }
 
 fn conflicting(selection: u64, adj: &[u64]) -> bool {
     bits(selection).any(|c| adj.get(c).is_some_and(|a| a & selection != 0))
 }
 
-/// Counts the subsets of `remaining` that contain no conflicting pair.
-fn count_independent(remaining: u64, adj: &[u64], work: &mut u64) -> Option<u64> {
-    *work = work.saturating_add(1);
-    if *work > COUNT_WORK_LIMIT {
-        return None;
-    }
+/// Entry k counts conflict-free selections of size k. All coefficients
+/// fit in u64 because we count subsets of at most 63 changes.
+fn count_independent(remaining: u64, adj: &[u64], work: &mut usize) -> Option<Vec<u64>> {
+    *work = work.checked_sub(1)?;
     let neighbours = |c: usize| adj.get(c).copied().unwrap_or(0) & remaining;
     let linked = bits(remaining)
         .filter(|c| neighbours(*c) != 0)
         .fold(0u64, |acc, c| acc | bit(c));
-    let free = 1u64.checked_shl((remaining & !linked).count_ones())?;
     if linked == 0 {
-        return Some(free);
+        let n = remaining.count_ones() as usize;
+        return Some((0..=n).map(|k| binomial(n, k)).collect());
     }
-    // Split off the connected component of the lowest linked change.
+    // Disconnected components can be chosen independently. Combine
+    // their counts by adding the sizes, without listing the selections.
     let mut component = linked & linked.wrapping_neg();
     loop {
         let grown = bits(component).fold(component, |acc, c| acc | neighbours(c));
@@ -1097,18 +1099,28 @@ fn count_independent(remaining: u64, adj: &[u64], work: &mut u64) -> Option<u64>
         }
         component = grown;
     }
-    let others = linked & !component;
-    let inside = if others == 0 {
-        let pivot = bits(component).max_by_key(|c| (neighbours(*c).count_ones(), *c))?;
-        let without_pivot = count_independent(component & !bit(pivot), adj, work)?;
-        let with_pivot =
-            count_independent(component & !(neighbours(pivot) | bit(pivot)), adj, work)?;
-        without_pivot.checked_add(with_pivot)?
-    } else {
-        count_independent(component, adj, work)?
-            .checked_mul(count_independent(others, adj, work)?)?
-    };
-    inside.checked_mul(free)
+    if component != remaining {
+        let left = count_independent(component, adj, work)?;
+        let right = count_independent(remaining & !component, adj, work)?;
+        let mut counts = vec![0; left.len() + right.len() - 1];
+        for (i, a) in left.iter().enumerate() {
+            for (j, b) in right.iter().enumerate() {
+                *counts.get_mut(i + j)? += a * b;
+            }
+        }
+        return Some(counts);
+    }
+    // Excluding the pivot leaves its neighbours eligible. Including it
+    // excludes all of them and increases the selection size by one.
+    let pivot = bits(component).max_by_key(|c| (neighbours(*c).count_ones(), *c))?;
+    let rest = component & !bit(pivot);
+    let mut counts = count_independent(rest, adj, work)?;
+    let with = count_independent(rest & !neighbours(pivot), adj, work)?;
+    counts.resize(counts.len().max(with.len() + 1), 0);
+    for (count, add) in counts.iter_mut().skip(1).zip(with) {
+        *count += add;
+    }
+    Some(counts)
 }
 
 fn binomial(n: usize, k: usize) -> u64 {

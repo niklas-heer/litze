@@ -273,3 +273,33 @@ fn private_edits_survive_freezing_and_replay() {
         }
     }
 }
+
+/// Every graph on five vertices has ten possible edges. Give each edge
+/// its own file so we can compare Litze's counts with direct enumeration.
+#[test]
+fn conflict_counts_match_all_five_change_graphs() {
+    let base = Snapshot::new([("start", "")]);
+    let rule = Check::new("probe", |_| Ok(()));
+    let edges: Vec<_> = (0..5).flat_map(|i| (0..i).map(move |j| (i, j))).collect();
+    for graph in 0..1_u32 << edges.len() {
+        let mut work = ["a", "b", "c", "d", "e"].map(|name| base.fork(name));
+        let mut pairs = Vec::new();
+        for (index, &(i, j)) in edges.iter().enumerate() {
+            if graph & (1 << index) != 0 {
+                let path = format!("edge-{index}");
+                work[i].write(&path, "left");
+                work[j].write(&path, "right");
+                pairs.push((1_u32 << i) | (1 << j));
+            }
+        }
+        let result = diagnose(&base, &work.map(|ws| ws.change()), &rule, 2).unwrap();
+        let mut unknown = vec![0_u64; 6];
+        // The two evaluations cover the empty and full selections.
+        for mask in 1_u32..31 {
+            if !pairs.iter().any(|pair| mask & pair == *pair) {
+                unknown[mask.count_ones() as usize] += 1;
+            }
+        }
+        assert_eq!(result.untested_by_size, Some(unknown), "graph {graph:010b}");
+    }
+}

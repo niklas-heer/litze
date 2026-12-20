@@ -13,8 +13,10 @@
 //! 3. Accepted path: ten changes of 50 edits each on 10,000 1 KiB files.
 //!    Freezing workspaces into changes, composing, checking every file and
 //!    accepting (which materializes a snapshot) are timed as separate stages.
-//!    The combined measurement starts with frozen revisions and ends with the
-//!    accepted snapshot. Creating the base and workspaces is never timed.
+//!    One combined measurement starts with frozen revisions. Another starts
+//!    with edited workspaces. Neither times creating the base or writing edits.
+//! 4. Count untested combinations with 20 changes, one conflicting pair,
+//!    and a budget of two. Repeat with an unrelated rename.
 //!
 //! Each stage reports p50, p95, p99 and max wall-clock time. Results are not
 //! scored and depend on the machine; compare runs on the same host only.
@@ -37,13 +39,13 @@ const BOUNDED_FILES: usize = 1000;
 const BOUNDED_CHANGES: usize = 10;
 const BOUNDED_BUDGET: usize = 64;
 const BOUNDED_WARMUP: usize = 5;
-const BOUNDED_ITERS: usize = 50;
+const BOUNDED_ITERS: usize = 100;
 
 const ACCEPT_FILES: usize = 10_000;
 const ACCEPT_CHANGES: usize = 10;
 const ACCEPT_EDITS: usize = 50;
 const ACCEPT_WARMUP: usize = 5;
-const ACCEPT_ITERS: usize = 50;
+const ACCEPT_ITERS: usize = 100;
 
 struct Stats {
     label: String,
@@ -71,10 +73,11 @@ fn run() -> Result<Vec<Stats>, String> {
     if cfg!(debug_assertions) {
         eprintln!("warning: debug build; use --release for meaningful numbers");
     }
-    let mut rows = Vec::new();
+    let mut rows = accepted_path()?;
     rows.push(retry_diagnosis()?);
     rows.push(bounded_diagnosis()?);
-    rows.extend(accepted_path()?);
+    rows.push(conflict_diagnosis(false)?);
+    rows.push(conflict_diagnosis(true)?);
     Ok(rows)
 }
 
@@ -292,6 +295,41 @@ fn bounded_diagnosis() -> Result<Stats, String> {
     )
 }
 
+fn conflict_diagnosis(rename: bool) -> Result<Stats, String> {
+    let base = Snapshot::new([("shared", "original"), ("notes", "docs")]);
+    let mut changes = Vec::new();
+    for i in 0..20 {
+        let mut work = base.fork(format!("agent-{i:02}"));
+        if i < 2 {
+            work.write("shared", format!("version {i}"));
+        } else if rename && i == 2 {
+            work.rename("notes", "docs").map_err(|e| e.to_string())?;
+        } else {
+            work.write(format!("file-{i}"), "edited");
+        }
+        changes.push(work.change());
+    }
+    let check = Check::new("probe", |_| Ok(()));
+    let run =
+        || diagnose(black_box(&base), black_box(&changes), &check, 2).map_err(|e| e.to_string());
+    let report = run()?;
+    let unknown = if rename {
+        (1 << 20) - 2
+    } else {
+        3 * (1 << 18) - 1
+    };
+    if report.evaluated != 2 || report.checks_run != 1 || report.untested != Some(unknown) {
+        return Err("incorrect two-selection conflict coverage".into());
+    }
+    measure(
+        format!("diagnose: 20 changes, conflict, budget 2, rename={rename}"),
+        BOUNDED_WARMUP,
+        BOUNDED_ITERS,
+        || (),
+        |()| run(),
+    )
+}
+
 // --- Accepted path ---------------------------------------------------------
 
 fn full_scan_check() -> Check {
@@ -384,7 +422,31 @@ fn accepted_path() -> Result<Vec<Stats>, String> {
                 .ok_or_else(|| "rejected".to_string())
         },
     )?;
-    Ok(vec![freeze, composed, checked, accept, end_to_end])
+    let from_workspaces = measure(
+        format!("freeze+compose+check+accept: {label}"),
+        ACCEPT_WARMUP,
+        ACCEPT_ITERS,
+        || (),
+        |()| {
+            let frozen: Vec<_> = black_box(&workspaces)
+                .iter()
+                .map(Workspace::change)
+                .collect();
+            let candidate = compose(black_box(&base), &frozen).map_err(|err| err.to_string())?;
+            candidate
+                .check(&checks)
+                .accept()
+                .ok_or_else(|| "rejected".to_string())
+        },
+    )?;
+    Ok(vec![
+        freeze,
+        composed,
+        checked,
+        accept,
+        end_to_end,
+        from_workspaces,
+    ])
 }
 
 // --- Report ----------------------------------------------------------------
