@@ -2,31 +2,56 @@
 
 # Litze
 
-**Work in parallel. Test what lands together.**
+**See which changes work together before you merge.**
 
-Litze is an experiment in version control for people and coding agents. Give each
-contributor a private view of the same files. Combine their edits temporarily
-and run a check before anyone has to give up their version.
+Litze is an experimental Rust library for version control. You and your coding
+agents can try different combinations of edits without changing anyone’s
+working files. The prototype runs in memory and needs no Git installation.
 
-Take a client with a six-second deadline. One agent adds a third attempt.
-Another increases the timeout to three seconds. Each change passes on its own.
-The files merge cleanly. The client can now wait nine seconds.
+## Why did the warehouse ship the same order twice?
 
-Litze starts with that problem. The first prototype runs in memory and needs
-no Git installation.
+A customer orders one book. The warehouse packs it, but the reply never
+reaches the shop. The shop can safely resend the order because the
+warehouse ignores shipment IDs it’s already seen.
 
-## Try it
+Two agents start from the same snapshot and edit different files.
 
-[Combine the two edits in your browser](https://litze.nheer.io/#demo) or run the
-Rust demo from this checkout with stable Rust and Cargo.
+- **Delivery** tells the shop to retry once if the reply gets lost.
+- **Logging** gives every request a fresh ID so you can trace it in the logs.
+
+Each change passes the “one box per order” test. The files merge cleanly.
+**Together, the changes ship two boxes.** The shop uses the same ID for
+logs and shipments, so the retry looks like a new order.
+
+Keep the delivery change and ask the logging agent to try a separate
+trace ID. With Litze you can test both versions against the same delivery
+change. Neither agent has to stop working or undo an edit.
+
+[Try the fix in your browser](https://litze.nheer.io/#demo) or run the
+[warehouse example](examples/warehouse.rs) from this checkout.
 
 ```sh
-cargo run --locked -- demo
+cargo run --locked --example warehouse
 ```
 
-The demo rejects the nine-second combination. Then a third agent deletes
-the file that sets the timeout. Litze reports both sides of that conflict
-and leaves the original files alone.
+```text
+Retry alone              PASS  1 box for order 42
+Tracing alone            PASS  1 box for order 42
+Retry + tracing          FAIL  2 boxes for order 42
+Retry + revised tracing  PASS  1 box for order 42
+```
+
+You choose which edits to combine and supply the test. Litze ties the
+result to the exact combination it checked. You can accept the last
+combination and still inspect the one that failed.
+
+## Why “Litze”?
+
+In German, a [*Litze*](https://www.duden.de/rechtschreibung/Litze)
+(pronounced **LIT-suh**) is a flexible wire made of many fine strands.
+Follow any color through the braid in the header and you can see where
+it came from. Each contributor’s edits stay separate in the same way.
+You choose which strands to bring together for a test.
 
 ## Use the library
 
@@ -38,15 +63,15 @@ and leaves the original files alone.
    Calling `accept()` on that result produces the exact snapshot tested
    if at least one check ran and all passed.
 
-See the [executable example](src/lib.rs) and [deadline rule](src/main.rs).
+Run `cargo run -- demo` to see a [second example](src/main.rs) with a file conflict.
 The library uses only the Rust standard library. The caller chooses the rules.
 Workspaces share memory inside one process and provide no security isolation.
 
 ## Where this could go
 
-Imagine asking three agents to work on one service. If their changes fail
-together, you want to know which pair broke it and which work can still ship.
-Today you can try each combination yourself. Automating that search is next.
+With ten edits there are 1,024 possible combinations. We want Litze to
+find the smallest set that breaks a test. It should show which combinations
+passed and which it didn’t have time to check.
 
 [Read the design proposal](docs/vision.md) for shared components, on-demand
 files and running the same checks locally or on a remote worker.
@@ -64,6 +89,7 @@ cargo check --locked --all-targets --all-features
 cargo clippy --locked --all-targets --all-features -- -D warnings
 cargo test --locked --all-features
 cargo run --locked --quiet -- demo
+cargo run --locked --quiet --example warehouse
 ```
 
 With [mise](https://mise.jdx.dev/), run `mise install` and `mise run check`

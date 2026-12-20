@@ -19,6 +19,7 @@ run = [
   "cargo clippy --locked --all-targets --all-features -- -D warnings",
   "cargo test --locked --all-features",
   "cargo run --locked --quiet -- demo",
+  "cargo run --locked --quiet --example warehouse",
 ]
 
 
