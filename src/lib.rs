@@ -811,11 +811,27 @@ impl Conflict {
     /// Returns [`ResolveError`] when no side or more than one side has that
     /// name.
     pub fn choose(&self, name: &str) -> Result<Resolution, ResolveError> {
+        self.choose_side(name, None)
+    }
+
+    /// Select which of a contributor's files should occupy a contested path.
+    /// Use the corresponding entry from [`Self::occupants`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ResolveError`] if the file does not belong to this side.
+    pub fn choose_file(&self, name: &str, file: FileId) -> Result<Resolution, ResolveError> {
+        self.choose_side(name, Some(file))
+    }
+
+    fn choose_side(&self, name: &str, file: Option<FileId>) -> Result<Resolution, ResolveError> {
         let mut matches = self
             .sides
             .iter()
             .zip(self.revisions.iter().zip(&self.occupants))
-            .filter(|((side, _), _)| side == name)
+            .filter(|((side, _), (_, occupant))| {
+                side == name && (file.is_none() || **occupant == file)
+            })
             .map(|(_, pair)| pair);
         let Some((&chosen, &occupant)) = matches.next() else {
             return Err(ResolveError::UnknownSide {
@@ -1054,6 +1070,14 @@ impl fmt::Display for ComposeError {
         match self {
             Self::Empty => f.write_str("no changes selected"),
             Self::DuplicateChange { name } => write!(f, "change {name} was selected twice"),
+            Self::BaseMismatch {
+                change,
+                expected,
+                found,
+            } if expected == found => write!(
+                f,
+                "change {change} has a different base tree despite matching content fingerprint {found}"
+            ),
             Self::BaseMismatch {
                 change,
                 expected,

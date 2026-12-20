@@ -264,10 +264,10 @@ enum Combined {
 fn combine(scenario: &Scenario, request: &Request) -> Result<Combined, Failure> {
     let mut pending = BTreeMap::new();
     for spec in &request.resolutions {
-        if pending.insert(&spec.path, spec).is_some() {
+        if pending.insert(spec.conflict, spec).is_some() {
             return Err(Failure::input(
                 "invalid-request",
-                format!("{} has more than one resolution", spec.path),
+                format!("conflict {} has more than one resolution", spec.conflict),
             ));
         }
     }
@@ -282,11 +282,11 @@ fn combine(scenario: &Scenario, request: &Request) -> Result<Combined, Failure> 
             Err(ComposeError::Conflicts(conflicts)) => {
                 let previous = pending.len();
                 for conflict in &conflicts {
-                    let Some(spec) = pending.remove(&conflict.path) else {
+                    let Some(spec) = pending.remove(&conflict.id()) else {
                         continue;
                     };
                     let current = report::participants(conflict, &revisions);
-                    if spec.revisions != current {
+                    if spec.path != conflict.path || spec.revisions != current {
                         return Err(Failure::stale(
                             "stale-resolution",
                             format!("the participants or revisions changed for {}", spec.path),
@@ -297,7 +297,7 @@ fn combine(scenario: &Scenario, request: &Request) -> Result<Combined, Failure> 
                             "current": current,
                         })));
                     }
-                    let resolution = conflict.choose(&spec.choose).map_err(|err| {
+                    let resolution = spec.resolve(conflict).map_err(|err| {
                         Failure::input(
                             "invalid-request",
                             format!("cannot choose {} for {}: {err}", spec.choose, spec.path),
@@ -310,11 +310,26 @@ fn combine(scenario: &Scenario, request: &Request) -> Result<Combined, Failure> 
                     break Combined::Conflicts(conflicts);
                 }
             }
+            Err(ComposeError::StaleResolutions(_)) => {
+                return Err(Failure::stale(
+                    "stale-resolution",
+                    "a choice no longer applies after another decision".into(),
+                ));
+            }
             Err(err) => return Err(Failure::input("invalid-request", err.to_string())),
         }
     };
     if let Some(spec) = pending.values().next() {
-        return Err(unused_resolution(spec));
+        let current = match &combined {
+            Combined::Built { .. } => None,
+            Combined::Conflicts(rows) => rows
+                .iter()
+                .find(|c| c.path == spec.path)
+                .map(|c| report::participants(c, &revisions)),
+        };
+        return Err(Failure::stale(
+            "stale-resolution", format!("conflict {} no longer applies at {}", spec.conflict, spec.path),
+        ).with_details(json!({"path":spec.path, "conflict":spec.conflict,"submitted":spec.revisions, "current":current})));
     }
 
     if let Some(expected) = &request.expect_candidate {
@@ -331,17 +346,6 @@ fn combine(scenario: &Scenario, request: &Request) -> Result<Combined, Failure> 
         }
     }
     Ok(combined)
-}
-
-fn unused_resolution(spec: &ResolutionSpec) -> Failure {
-    Failure::stale(
-        "stale-resolution",
-        format!(
-            "there is no conflict on {} to resolve in this selection",
-            spec.path
-        ),
-    )
-    .with_details(json!({ "path": spec.path }))
 }
 
 fn header(command: &str, scenario: &Scenario) -> serde_json::Map<String, Value> {
@@ -483,7 +487,26 @@ fn explanations(conflicts: &[Conflict], scenario: &Scenario, request: &Request) 
     Value::Array(
         conflicts
             .iter()
-            .map(|conflict| explain(conflict, scenario, &revisions, &request.resolutions))
+            .map(|conflict| {
+                let exact = request
+                    .resolutions
+                    .iter()
+                    .find(|spec| spec.conflict == conflict.id());
+                // Old IDs can be shown as stale for an unambiguous path.
+                // Never use a path match to actually apply a decision.
+                let submitted = exact.or_else(|| {
+                    if conflicts.iter().filter(|c| c.path == conflict.path).count() != 1 {
+                        return None;
+                    }
+                    let mut matching = request
+                        .resolutions
+                        .iter()
+                        .filter(|spec| spec.path == conflict.path);
+                    let only = matching.next()?;
+                    (matching.next().is_none()).then_some(only)
+                });
+                explain(conflict, scenario, &revisions, submitted)
+            })
             .collect(),
     )
 }
@@ -503,11 +526,11 @@ fn explain_command(request: &Request) -> Result<Outcome, Failure> {
     };
     conflicts.sort_by(|a, b| a.path.cmp(&b.path));
 
-    let unused: Vec<&str> = request
+    let unused: Vec<_> = request
         .resolutions
         .iter()
-        .filter(|spec| !conflicts.iter().any(|c| c.path == spec.path))
-        .map(|spec| spec.path.as_str())
+        .filter(|spec| !conflicts.iter().any(|c| c.id() == spec.conflict))
+        .map(|spec| spec.conflict)
         .collect();
 
     let mut doc = header("explain-conflict", &scenario);
@@ -534,35 +557,35 @@ fn explain(
     conflict: &Conflict,
     scenario: &Scenario,
     revisions: &BTreeMap<String, String>,
-    resolutions: &[ResolutionSpec],
+    supplied: Option<&ResolutionSpec>,
 ) -> Value {
     let mut row = report::conflict(conflict, revisions);
     let current = report::participants(conflict, revisions);
     let names: Vec<&str> = current.keys().map(String::as_str).collect();
-    let choices: Vec<Value> = names
+    let choices: Vec<Value> = conflict
+        .sides
         .iter()
-        .filter(|name| conflict.choose(name).is_ok())
-        .map(|name| {
+        .zip(conflict.occupants())
+        .map(|((name, _), file)| {
             json!(ResolutionSpec {
+                conflict: conflict.id(),
+                file_id: *file,
                 path: conflict.path.clone(),
-                choose: (*name).to_string(),
+                choose: name.clone(),
                 revisions: current.clone(),
             })
         })
         .collect();
-    let submitted = resolutions
-        .iter()
-        .find(|spec| spec.path == conflict.path)
-        .map(|spec| {
-            let status = if spec.revisions != current {
-                "stale"
-            } else if conflict.choose(&spec.choose).is_err() {
-                "invalid-choice"
-            } else {
-                "current"
-            };
-            json!({ "choose": spec.choose, "status": status })
-        });
+    let submitted = supplied.map(|spec| {
+        let status = if spec.conflict != conflict.id() || spec.path != conflict.path || spec.revisions != current {
+            "stale"
+        } else if spec.resolve(conflict).is_err() {
+            "invalid-choice"
+        } else {
+            "current"
+        };
+        json!({ "choose": spec.choose, "status": status, "conflict":spec.conflict, "file_id":spec.file_id })
+    });
     if let Value::Object(map) = &mut row {
         map.insert(
             "base".into(),
@@ -575,7 +598,7 @@ fn explain(
         map.insert(
             "summary".into(),
             json!(format!(
-                "{} conflict on {} between {}; choose one side to build a candidate",
+                "{} conflict on {} involving {}. Choose which version to keep.",
                 conflict.kind,
                 conflict.path,
                 names.join(", ")

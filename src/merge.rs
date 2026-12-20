@@ -561,7 +561,11 @@ impl<'r> Decisions<'r> {
         };
         // The record may have come from outside this process. Reconstruct
         // the decision from the live conflict before applying it.
-        if conflict.choose(&resolution.side).as_ref() != Ok(*resolution) {
+        if conflict
+            .choose_side(&resolution.side, resolution.occupant)
+            .as_ref()
+            != Ok(*resolution)
+        {
             return Err(invalid);
         }
         let index = conflict

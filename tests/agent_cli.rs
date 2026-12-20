@@ -253,6 +253,7 @@ fn a_resolution_without_a_conflict_is_stale() {
         "path": "config/http.toml",
         "choose": "agent-b",
         "revisions": { "agent-b": "x" },
+        "conflict": "0".repeat(64),
     }]);
     let (code, _, doc) = run(&["compose", "--json"], &request);
     assert_eq!(code, 4);
@@ -511,11 +512,85 @@ fn duplicate_paths_fields_and_revisions_never_overwrite_an_input() {
     for input in [
         r#"{"version":1,"base":{"x":"one","x":"two"},"changes":[{"name":"a","edits":[]}]}"#,
         r#"{"version":1,"base":{},"changes":[{"name":"a","edits":[{"op":"write","path":"x","content":"one","content":"two"}]}]}"#,
-        r#"{"version":1,"base":{},"changes":[{"name":"a","edits":[]}],"resolutions":[{"path":"x","choose":"a","revisions":{"a":"one","a":"two"}}]}"#,
+        r#"{"version":1,"base":{},"changes":[{"name":"a","edits":[]}],"resolutions":[{"path":"x","choose":"a","conflict":"0000000000000000000000000000000000000000000000000000000000000000","revisions":{"a":"one","a":"two"}}]}"#,
     ] {
         let output = litze(&["compose", "--json"], input);
         assert_eq!(output.status.code(), Some(3), "{input}");
         let doc = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(error_code(&doc), "invalid-request");
+    }
+}
+
+fn replace_path() -> Value {
+    json!({"version":1,"base":{"a":"alpha","b":"beta","c":"gamma"},"changes":[
+        {"name":"c1","edits":[{"op":"write","path":"a","content":"edited"}]},
+        {"name":"c2","edits":[{"op":"delete","path":"a"},{"op":"rename","from":"b","to":"a"}]}
+    ]})
+}
+
+#[test]
+fn two_decisions_for_the_same_path_can_replay_in_either_order() {
+    let mut input = replace_path();
+    let cmd = ["compose", "--json"];
+    let (_, _, one) = run(&cmd, &input);
+    let first = &one["conflicts"][0]["choices"][0];
+    input["resolutions"] = json!([first]);
+    let (exit, _, two) = run(&cmd, &input);
+    assert_eq!(exit, 1);
+    let second = &two["conflicts"][0]["choices"][0];
+    assert_eq!(first["path"], second["path"]);
+    assert_eq!(first["revisions"], second["revisions"]);
+    assert_ne!(first["conflict"], second["conflict"]);
+    input["resolutions"] = json!([second, first]);
+    let (exit, text, doc) = run(&cmd, &input);
+    assert_eq!(exit, 0, "{text}");
+    assert_eq!(doc["resolutions"].as_array().unwrap().len(), 2);
+    input["resolutions"] = json!([first, second]);
+    assert_eq!(run(&cmd, &input).1, text);
+}
+
+#[test]
+fn simultaneous_conflicts_at_one_path_keep_their_own_decisions() {
+    let mut input = replace_path();
+    input["changes"].as_array_mut().unwrap().push(json!({
+        "name":"c3","edits":[{"op":"delete","path":"a"},{"op":"rename","from":"c","to":"a"}]
+    }));
+    let cmd = ["compose", "--json"];
+    let (_, _, doc) = run(&cmd, &input);
+    let conflicts = &doc["conflicts"];
+    assert_eq!(conflicts[0]["kind"], "delete/edit");
+    assert_eq!(conflicts[1]["kind"], "path collision");
+    let winner = &conflicts[1]["choices"][0];
+    input["resolutions"] = json!([winner]);
+    let (exit, _, pending) = run(&cmd, &input);
+    assert_eq!(exit, 1, "{pending}");
+    assert_eq!(pending["conflicts"].as_array().unwrap().len(), 1);
+    assert_eq!(pending["conflicts"][0]["kind"], "delete/edit");
+    let (_, _, explained) = run(&["explain", "conflict", "--json"], &input);
+    assert_eq!(explained["conflicts"][0]["submitted"], Value::Null);
+    assert_eq!(explained["conflicts"][1]["submitted"]["status"], "current");
+    input["resolutions"] = json!([winner, conflicts[0]["choices"][1]]);
+    assert_eq!(run(&cmd, &input).0, 0);
+}
+
+#[test]
+fn the_cli_offers_each_file_even_when_both_belong_to_one_agent() {
+    let mut input = json!({"version":1,"base":{"b":"beta","c":"gamma","d":"delta"},"changes":[
+        {"name":"c2","edits":[{"op":"rename","from":"c","to":"x"}]},
+        {"name":"c3","edits":[{"op":"rename","from":"b","to":"x"},{"op":"rename","from":"d","to":"b"}]}
+    ]});
+    let cmd = ["compose", "--json"];
+    let (_, _, doc) = run(&cmd, &input);
+    let first = &doc["conflicts"][0]["choices"][0];
+    input["resolutions"] = json!([first]);
+    let (_, _, followup) = run(&cmd, &input);
+    let choices = &followup["conflicts"][0]["choices"];
+    assert_eq!(choices.as_array().unwrap().len(), 2);
+    assert_ne!(choices[0]["file_id"], choices[1]["file_id"]);
+    for choice in choices.as_array().unwrap() {
+        assert_eq!(choice["choose"], "c3");
+        input["resolutions"] = json!([first, choice]);
+        let (exit, text, _) = run(&cmd, &input);
+        assert_eq!(exit, 0, "{text}");
     }
 }

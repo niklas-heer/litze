@@ -165,17 +165,21 @@ file, `summary` names the participants and `choices` lists the decisions
 you can submit. If you already supplied a decision, `submitted.status`
 tells you whether it is `current`, `stale` or an `invalid-choice`.
 
-`unused_resolutions` lists submitted paths without an initial conflict.
+`unused_resolutions` lists submitted IDs missing from the initial conflicts.
+A later decision can appear here because this command leaves earlier
+decisions unapplied.
 A selection without conflicts has `status` set to `clean`.
 
 ## Resolve a conflict
 
 Copy one entry from `choices` into the request’s `resolutions` array.
-Keep the revision IDs exactly as returned. Here is the relevant part of
-a request that keeps agent B’s version.
+Keep the conflict ID and all revision IDs exactly as returned. In this
+example, agent B’s version wins. Each placeholder stands for the full
+64-digit hexadecimal ID from Litze.
 
 ```json
 {"resolutions": [{
+  "conflict": "<conflict id>",
   "path": "config/http.toml",
   "choose": "agent-b",
   "revisions": {
@@ -185,9 +189,14 @@ a request that keeps agent B’s version.
 }]}
 ```
 
-If choosing a rename reveals another conflict at the destination,
-`compose` returns the new choices. Keep the first decision and add a
-choice for the second path. The CLI accepts one decision per path.
+The CLI accepts one decision per conflict ID. Two conflicts can share
+a path. For example, keeping an edited file after someone deleted it
+can put it in the way of a file they moved there. Keep the first
+decision and add a choice from the next `compose` response.
+
+For path collisions, each choice includes a `file_id`. Keep that field.
+One contributor can have two files competing for the same path. Picking
+by name alone would leave the choice ambiguous.
 
 `revisions` must name every participant of the conflict with its current
 revision ID. If any participant has changed its edits since, the revision
@@ -196,7 +205,8 @@ The error's `details` show the submitted and current revisions. Ask the
 agent or person who decided to look at the new edits, then submit a new
 choice. A decision about one revision never carries over to the next.
 
-A resolution for a path that no longer conflicts is also `stale-resolution`.
+A decision whose conflict ID no longer appears during composition also
+returns `stale-resolution`.
 
 To make sure a later run checks exactly the candidate you reviewed, put its
 ID in `expect_candidate`. Any other outcome, including new conflicts, fails
@@ -240,4 +250,6 @@ usage errors go to standard error. Both exit with status 2.
   IDs are stable across runs of the same Litze build. Compare IDs only
   between runs of the same version.
 - `diagnose` explores the whole selection space, which grows as `2^n`.
-  Choose a budget before you start.
+  Choose a budget before you start. It limits selections, not wall time.
+  Counts may be null for large searches. Use a parser that can read 64-bit
+  integers when counts exceed JavaScript’s safe integer range.

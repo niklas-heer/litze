@@ -74,6 +74,11 @@ pub enum EditSpec {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ResolutionSpec {
+    /// The conflict, including the base and the exact participants.
+    pub conflict: litze::ConflictId,
+    /// Which of the contributor's files should occupy a contested path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_id: Option<litze::FileId>,
     /// The contested path.
     pub path: String,
     /// The change whose edit wins.
@@ -81,6 +86,18 @@ pub struct ResolutionSpec {
     /// Every participant's change name mapped to its revision ID.
     #[serde(deserialize_with = "unique_strings")]
     pub revisions: BTreeMap<String, String>,
+}
+
+impl ResolutionSpec {
+    pub fn resolve(
+        &self,
+        conflict: &litze::Conflict,
+    ) -> Result<litze::Resolution, litze::ResolveError> {
+        match self.file_id {
+            Some(file) => conflict.choose_file(&self.choose, file),
+            None => conflict.choose(&self.choose),
+        }
+    }
 }
 
 /// The base and the selected changes, built from a request.

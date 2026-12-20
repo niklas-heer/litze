@@ -377,3 +377,40 @@ fn decision_records_round_trip_and_reject_tampering() {
         Err(RecordError::InvalidDecision { .. })
     ));
 }
+
+#[test]
+fn one_contributor_can_supply_both_files_after_a_move_loses() {
+    let base = Snapshot::new([("b", "beta"), ("c", "gamma"), ("d", "delta")]);
+    let mut left = base.fork("c2");
+    left.rename("c", "x").unwrap();
+    let mut right = base.fork("c3");
+    right.rename("b", "x").unwrap();
+    right.rename("d", "b").unwrap();
+    let changes = [left.change(), right.change()];
+    let first = only_conflict(&base, &changes).choose("c2").unwrap();
+    let second =
+        conflicts(compose_with(&base, &changes, std::slice::from_ref(&first)).unwrap_err())
+            .remove(0);
+    assert_eq!(second.path, "b");
+    assert!(matches!(
+        second.choose("c3"),
+        Err(ResolveError::Ambiguous { .. })
+    ));
+    assert!(
+        second
+            .choose_file("c3", base.file_id("c").unwrap())
+            .is_err()
+    );
+    for path in ["b", "d"] {
+        let file = base.file_id(path).unwrap();
+        let decision = second.choose_file("c3", file).unwrap();
+        let replay = Resolution::from_record(&decision.to_record()).unwrap();
+        let merged = compose_with(&base, &changes, &[replay, first.clone()])
+            .unwrap()
+            .materialize();
+        assert_eq!(merged.file_id("b"), Some(file));
+        assert_eq!(merged.read("b"), base.read(path));
+        assert_eq!(merged.file_id("x"), base.file_id("c"));
+        assert_eq!(merged.read_str("d"), (path == "b").then_some("delta"));
+    }
+}
