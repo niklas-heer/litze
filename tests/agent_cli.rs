@@ -347,6 +347,14 @@ fn malformed_requests_fail_with_versioned_errors() {
     }
 }
 
+fn assert_json_usage(args: &[&str]) {
+    // Invalid arguments can close stdin before the parent writes a request.
+    let output = litze(args, "");
+    assert_eq!(output.status.code(), Some(2), "{args:?}");
+    let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(error_code(&doc), "usage", "{args:?}");
+}
+
 #[test]
 fn command_line_mistakes_exit_with_usage_status() {
     let output = litze(&["compose"], "");
@@ -363,9 +371,7 @@ fn command_line_mistakes_exit_with_usage_status() {
         &["compose", "--budget", "3", "--json"],
         &["compose", "--json", "--fast"],
     ] {
-        let (code, _, doc) = run(args, &example());
-        assert_eq!(code, 2, "{args:?}");
-        assert_eq!(error_code(&doc), "usage", "{args:?}");
+        assert_json_usage(args);
     }
 }
 
@@ -439,9 +445,7 @@ fn json_mode_reports_bad_or_ambiguous_arguments_as_json() {
         &["diagnose", "--budget", "1", "--budget=8", "--json"],
         &["unknown", "--json"],
     ] {
-        let (code, _, body) = run(args, &example());
-        assert_eq!(code, 2);
-        assert_eq!(error_code(&body), "usage");
+        assert_json_usage(args);
     }
 }
 
