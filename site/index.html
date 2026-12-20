@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Litze · Work in parallel. Test what lands together.</title>
+  <meta name="description" content="An experiment in version control for people and coding agents. Combine two edits and see why a clean merge can still miss a deadline.">
+  <meta property="og:image" content="https://litze.nheer.io/litze.png">
+  <meta name="theme-color" content="#faf6eb">
+  <link rel="icon" href="mark.svg">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="demo.js"></script>
+</head>
+<body>
+  <header>
+    <a href="https://nheer.io/"><img src="mark.svg" width="32" height="32" alt="">N. Heer / Projects</a>
+    <nav aria-label="Project"><a href="#demo">Try it</a><a href="https://github.com/niklas-heer/litze">GitHub ↗</a></nav>
+  </header>
+  <main>
+    <h1><img src="litze.png" width="2172" height="724" alt="Litze" fetchpriority="high"></h1>
+    <section class="intro" aria-label="About">
+      <h2>Work in parallel.<br>Test what lands together.</h2>
+      <p>Litze is an experiment in version control for people and coding agents. Start with the same files, edit in private and test any combination before you accept it.</p>
+    </section>
+    <section id="demo" aria-labelledby="title">
+      <div class="legend"><span>01 / Interactive example</span><span>Deadline &nbsp; 6s</span></div>
+      <h2 id="title">Two edits pass alone. What happens together?</h2>
+      <p>A client can spend six seconds trying to reach a server. Switch either edit on or off to see how long it could wait.</p>
+      <div class="experiment">
+        <fieldset>
+          <legend class="sr">Select edits to combine</legend>
+          <label><input id="a" type="checkbox" checked><span><b>Allow a third attempt</b><small>Agent A · config/retry.toml</small></span></label>
+          <label><input id="b" type="checkbox" checked><span><b>Wait three seconds per attempt</b><small>Agent B · config/http.toml</small></span></label>
+        </fieldset>
+        <div class="result" role="status" aria-atomic="true">
+          <div class="math"><span id="formula">3 attempts × 3s</span><strong id="total">9s</strong></div>
+          <div class="track" aria-hidden="true"><div id="used"></div></div>
+          <div id="verdict">Fail. The files merge cleanly, but the client can wait 3s too long.</div>
+        </div>
+      </div>
+      <noscript>Turn on JavaScript to change the selection. Either edit alone takes at most six seconds.</noscript>
+      <p class="note">This browser example mirrors the Rust demo. Run <code>cargo run -- demo</code> in the <a href="https://github.com/niklas-heer/litze">checkout</a> to see a file conflict too.</p>
+    </section>
+    <section class="next">
+      <h2>Inside the prototype</h2>
+      <p>The Rust library keeps one snapshot in memory. Each workspace stores just its edits. If two edits disagree on a file, Litze reports both versions so you can decide what to keep.</p>
+      <p>There’s no disk history or server yet. <a href="https://github.com/niklas-heer/litze/blob/main/docs/scorecard.md">See what we tested ↗</a></p>
+    </section>
+  </main>
+  <footer><a href="https://nheer.com/">Niklas Heer</a><span>Rust &nbsp; / &nbsp; MIT</span></footer>
+</body>
+</html>
