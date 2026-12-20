@@ -191,8 +191,9 @@ deployments are still a proposal.
 
 The [prototype scorecard](docs/scorecard.md) and [benchmarks](docs/performance.md)
 cover in-memory work. The [design proposal](docs/vision.md) describes
-shared components and future checks. A separate [set of experiments](docs/distributed-scorecard.md)
-covers the work needed before a team can depend on a server.
+shared components and future checks. The [distributed scorecard](docs/distributed-scorecard.md)
+records 20 experiments on one machine. The [scale measurements](docs/scale.md)
+cover a million-file tree, 100 active workspaces and diagnosis with Cargo.
 
 ## Development
 
@@ -216,7 +217,8 @@ cargo run --locked --quiet -p litze-ci --example policy
 With [mise](https://mise.jdx.dev/), run `mise install` and `mise run check`
 for those same steps. Run `mise run ci` with a container engine for the
 Linux Dagger job. Use `mise run score` on Linux to measure composition
-and retained memory. Run `mise run verification-cost` to time diagnosis
+and retained memory. Run `mise run scale` on Linux to repeat the three
+scale experiments. Run `mise run verification-cost` to time diagnosis
 and the steps from private edits to an accepted snapshot. Use
 `mise run storage-cost` to measure local writes and recovery, and
 `mise run gc-cost` to measure draft collection. Run

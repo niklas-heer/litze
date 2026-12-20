@@ -1,9 +1,89 @@
-# How we’ll measure scale
+# Scale on one Linux machine
 
-These are the three remaining experiments on the
-[distributed scorecard](distributed-scorecard.md). We set the following
-targets on 20 December 2026, before running the workloads. Each experiment
-earns five points if all three runs meet its targets and correctness checks.
+All three workloads met their [published targets](https://github.com/niklas-heer/litze/blob/298cd4e/docs/scale.md)
+in all nine runs on 20 December 2026. They earn 15 points on the
+[distributed scorecard](distributed-scorecard.md) for the in-memory
+engine and local Cargo diagnosis. We have no measurements at these
+sizes for storage, mounts, synchronization or remote workers.
+
+## Results
+
+We ran the [benchmark code at 5edbd02](https://github.com/niklas-heer/litze/tree/5edbd0234c95ff8c5c2935499b94321e15047d9b)
+on an AMD Ryzen 7 PRO 7840U with eight cores and 16 hardware threads.
+The machine had 30 GiB of RAM and used Btrfs. We used Linux
+7.3.6-17-omarchy on x86-64,
+Rust and Cargo 1.100.1, Git 2.56.1 and eight Cargo build jobs.
+The OS page cache was warm. The scheduler could move threads between
+cores. We kept [all nine run reports](scale-runs.jsonl) in execution order.
+Each range below spans three separate runs. We calculated percentiles
+within each run.
+
+### Lookups and composition
+
+The [tree benchmark](../examples/scale_tree.rs) produced the same
+snapshot and candidate IDs in all runs. Times are in microseconds.
+
+| Operation | p50 | p95 | p99 | Maximum |
+| --- | ---: | ---: | ---: | ---: |
+| Read one of a million files | 1.132–1.182 | 2.175–2.395 | 2.875–3.216 | 47.320–247.921 |
+| Combine 500 replacements | 87.967–100.681 | 93.387–109.558 | 98.647–137.151 | 104.027–217.924 |
+| Combine 500 renames, unscored | 474.992–548.321 | 565.464–797.244 | 689.068–1231.298 | 717.512–2117.200 |
+
+The slowest lookup took about 248 µs. The 10 µs target applies to
+p95. Replacements reuse the same paths. Renames also check whether
+another file occupies each destination.
+
+### Throughput and memory
+
+The [100 threads](../examples/scale_agents.rs) completed 20,000 updates
+per run. Each round included 100 updates, composition and verification.
+The timers include dropping previous results. Round times are in
+milliseconds.
+
+| Run | Updates/s | Round p50 | Round p95 | Round p99 | Slowest round |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 282,449 | 0.344 | 0.379 | 0.405 | 1.534 |
+| 2 | 251,337 | 0.378 | 0.460 | 0.577 | 1.714 |
+| 3 | 222,909 | 0.410 | 0.552 | 1.149 | 2.122 |
+
+We measured anonymous resident memory at three points and calculated
+each difference in KiB before rounding to MiB.
+
+| Run | Base (MiB) | After warmup (MiB) | End (MiB) | End minus base (MiB) | End minus warmup (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 114.926 | 117.125 | 117.586 | 2.660 | 0.461 |
+| 2 | 114.926 | 117.145 | 117.605 | 2.680 | 0.461 |
+| 3 | 114.926 | 117.145 | 117.602 | 2.676 | 0.457 |
+
+The workers stayed alive and retained only their latest revisions.
+A longer run or a growing history could have a different memory profile.
+
+### Time to isolate the pair
+
+The [diagnosis benchmark](../examples/scale_pair.rs) staged a 130-file
+copy of Litze for each run. All 15 timed searches isolated the same pair.
+Only the deadline change (A) and the example change (B) together
+broke the selected test. Each search ran the selected integration test
+eight times. Of the 120 calls, 90 passed and 30 failed at the expected
+assertion. We excluded the 24 warmup calls from the results.
+
+| Run | Wall p50 (s) | Wall p95 and max (s) | CPU p50 (s) | CPU p95 and max (s) |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 5.287 | 5.517 | 5.74 | 5.79 |
+| 2 | 2.229 | 2.275 | 2.94 | 2.98 |
+| 3 | 2.596 | 2.930 | 3.32 | 3.83 |
+
+Each run used a fresh build directory. The first run took more than
+twice as long as the second at the median. We added user and system
+time for the driver and the child processes it waited for. Linux
+reported those CPU counters in 10 ms increments. Parallel
+compilation can use more CPU seconds than elapsed seconds.
+
+## Targets set before measuring
+
+We published these targets on 20 December 2026 before running the
+workloads. Each experiment earns five points if all three runs meet
+its targets and correctness checks.
 
 | Workload | Target in each run | Why this target |
 | --- | --- | --- |

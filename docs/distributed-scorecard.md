@@ -1,6 +1,10 @@
 # How we’ll assess a distributed Litze
 
-**85/100 on 20 December 2026.** Seventeen experiments pass on one machine.
+**100/100 on 20 December 2026.** All 20 experiments pass on one machine.
+The [scale measurements](scale.md) cover the in-memory engine and a
+local Cargo build. Storage, mounts, sync and remote workers remain
+untested at those sizes.
+
 Two agents can mount the same snapshot on Linux, share downloaded files
 and keep separate edits. After reconnecting, they can exchange saved
 revisions in either order. A reviewer can keep an older draft while the
@@ -30,7 +34,7 @@ reproduction you can find.
 Treat lost work, unauthorized access, duplicate releases and accepting the
 wrong test result as release blockers regardless of the total.
 
-## Evidence for the first 85 points
+## Evidence for all 20 experiments
 
 | Area | Earned | What we observed |
 | --- | ---: | --- |
@@ -40,6 +44,24 @@ wrong test result as release blockers regardless of the total.
 | Mounted workspaces | 15/15 | The [Linux tests](../crates/litze-mount/tests/client.rs) read the pinned version after the origin changed, retained a private edit through eviction and remount, and returned distinct errors for missing content and deletion. |
 | Morrow extensions | 10/10 | A [recorded choice](policies.md) replayed offline. Denied capabilities and exhausted budgets stopped planning and left the candidate intact. |
 | Verification and delivery | 15/15 | A local run and an SSH worker returned identical files. Stale and untrusted results failed. A [restarted rollout](delivery.md) promoted the bytes that passed. |
+| Scale | 15/15 | All [nine runs](scale-runs.jsonl) met the targets for million-file lookups and composition, 100 concurrent workspaces and local Cargo diagnosis. |
+
+## How we measured scale
+
+We [published the workloads and thresholds](https://github.com/niklas-heer/litze/blob/298cd4e/docs/scale.md)
+before measuring. Each experiment earned five points across three runs.
+
+- On a million-file snapshot, the highest p95 was 2.395 µs for a read
+  and 109.558 µs for combining 500 replacements.
+- With 100 threads using private workspaces, the lowest throughput was
+  222,909 updates/s. The highest p95 round time was 0.552 ms. The
+  process retained at most 2.68 MiB above the base at the final reading.
+- All 15 timed searches isolated the same pair of changes in Litze.
+  The slowest eight-check search took 5.52 s and the highest CPU cost
+  was 5.79 seconds.
+
+Run `mise run scale` on Linux. The [measurement report](scale.md) includes
+the machine, cache state, sample counts, tail latencies and limitations.
 
 ## How we tested draft collection
 
@@ -118,5 +140,5 @@ stops both peers before they transfer even unrelated drafts. The
 position and measurements for small stores.
 
 The [local recovery tests](storage.md) stop processes. Only the simulator
-discards unsynced state. Scale remains at 0/15. We have yet to
-test independent machines, hostile code or large histories.
+discards unsynced state. We have yet to test independent machines,
+hostile code or large histories.
