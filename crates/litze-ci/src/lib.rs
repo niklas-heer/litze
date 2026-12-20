@@ -3,6 +3,8 @@
 mod container;
 mod delivery;
 mod plan;
+#[cfg(feature = "morrow")]
+pub mod policy;
 mod runner;
 
 pub use delivery::{Target, Ticket};

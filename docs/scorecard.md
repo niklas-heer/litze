@@ -3,7 +3,7 @@
 **100/100 on 20 December 2026.** The in-memory prototype earned 70/70
 for architecture and correctness and 30/30 for performance. A separate
 [distributed scorecard](distributed-scorecard.md) tracks local storage,
-synchronization, mounted workspaces, delivery and the remaining experiments.
+synchronization, mounted workspaces, [check selection](policies.md) and delivery.
 
 Litze can now find a pair of changes that fail together and show which
 edits you can still keep. In the retry example, you can

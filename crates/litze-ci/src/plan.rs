@@ -5,6 +5,12 @@
 //! domain-separated BLAKE3 digest of the canonical compact JSON of all of
 //! that input, so two plans with equal bytes but different provenance never
 //! share an identity. Workers and delivery targets are not part of a plan.
+//!
+//! A plan may also carry a selection digest: the identity of the policy
+//! record that chose its recipe. The digest enters the identity and the
+//! worker request, so a stale or swapped selection never matches an approved
+//! plan. Workers only check it; they never need the policy script. Unbound
+//! plans omit the field and keep their original bytes and identity.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -246,6 +252,8 @@ struct Input<'a> {
     candidate: CandidateId,
     snapshot: &'a SnapshotRecord,
     recipe: &'a Recipe,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    selection: Option<BlobId>,
 }
 
 /// The worker request: the identity followed by its full input.
@@ -256,6 +264,8 @@ struct WireOut<'a> {
     candidate: CandidateId,
     snapshot: &'a SnapshotRecord,
     recipe: &'a Recipe,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    selection: Option<BlobId>,
 }
 
 #[derive(Deserialize)]
@@ -266,6 +276,14 @@ struct WireIn {
     candidate: CandidateId,
     snapshot: SnapshotRecord,
     recipe: Recipe,
+    /// Absent for unbound plans. An explicit `null` is rejected.
+    #[serde(default, deserialize_with = "present")]
+    selection: Option<BlobId>,
+}
+
+/// Deserializes a present selection, which must be a digest and not `null`.
+fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<BlobId>, D::Error> {
+    BlobId::deserialize(deserializer).map(Some)
 }
 
 /// A frozen candidate snapshot plus the recipe that verifies it.
@@ -275,6 +293,7 @@ pub struct Plan {
     candidate: CandidateId,
     snapshot: Snapshot,
     recipe: Recipe,
+    selection: Option<BlobId>,
 }
 
 impl Plan {
@@ -290,6 +309,7 @@ impl Plan {
             candidate.id(),
             candidate.materialize(),
             recipe,
+            None,
             crate::MAX_WIRE,
         )
     }
@@ -304,6 +324,7 @@ impl Plan {
             CandidateId::for_snapshot(snapshot),
             snapshot.clone(),
             recipe,
+            None,
             crate::MAX_WIRE,
         )
     }
@@ -312,10 +333,11 @@ impl Plan {
         candidate: CandidateId,
         snapshot: Snapshot,
         recipe: Recipe,
+        selection: Option<BlobId>,
         limit: usize,
     ) -> io::Result<Self> {
         let record = snapshot.to_record();
-        let (plan, size) = Self::build(candidate, snapshot, &record, recipe)?;
+        let (plan, size) = Self::build(candidate, snapshot, &record, recipe, selection)?;
         if size > limit {
             return Err(invalid(format!(
                 "plan encoding is {size} bytes, above the {limit} byte limit; \
@@ -330,6 +352,7 @@ impl Plan {
         snapshot: Snapshot,
         record: &SnapshotRecord,
         recipe: Recipe,
+        selection: Option<BlobId>,
     ) -> io::Result<(Self, usize)> {
         check_paths(&snapshot)?;
         recipe.validate(&snapshot)?;
@@ -338,6 +361,7 @@ impl Plan {
             candidate,
             snapshot: record,
             recipe: &recipe,
+            selection,
         })
         .map_err(io::Error::other)?;
         // WireOut is Input plus one fixed-width JSON field. Keep the
@@ -349,6 +373,7 @@ impl Plan {
                 candidate,
                 snapshot,
                 recipe,
+                selection,
             },
             size,
         ))
@@ -361,6 +386,7 @@ impl Plan {
             candidate: self.candidate,
             snapshot: record,
             recipe: &self.recipe,
+            selection: self.selection,
         })
         .map_err(io::Error::other)
     }
@@ -393,6 +419,24 @@ impl Plan {
     #[must_use]
     pub const fn recipe(&self) -> &Recipe {
         &self.recipe
+    }
+
+    /// The policy record digest that selected this plan's recipe, if any.
+    #[must_use]
+    pub const fn selection(&self) -> Option<BlobId> {
+        self.selection
+    }
+
+    // Bind the policy at construction. Materializing, validating and
+    // hashing a provisional unbound plan first would double the work.
+    #[cfg(any(test, feature = "morrow"))]
+    pub(crate) fn selected(
+        candidate: CandidateId,
+        snapshot: Snapshot,
+        recipe: Recipe,
+        id: BlobId,
+    ) -> io::Result<Self> {
+        Self::freeze(candidate, snapshot, recipe, Some(id), crate::MAX_WIRE)
     }
 
     /// The canonical worker request.
@@ -432,8 +476,14 @@ impl Plan {
         if canonical != wire.snapshot {
             return Err(malformed("plan snapshot is not in canonical form"));
         }
-        let (plan, _) = Self::build(wire.candidate, snapshot, &canonical, wire.recipe)
-            .map_err(|error| malformed(error.to_string()))?;
+        let (plan, _) = Self::build(
+            wire.candidate,
+            snapshot,
+            &canonical,
+            wire.recipe,
+            wire.selection,
+        )
+        .map_err(|error| malformed(error.to_string()))?;
         if plan.id != wire.plan {
             return Err(malformed(format!(
                 "plan request claims {} but its content is {}",
@@ -752,6 +802,7 @@ mod tests {
             candidate,
             snapshot: &record,
             recipe,
+            selection: None,
         })
         .expect("input");
         serde_json::to_vec(&WireOut {
@@ -760,6 +811,7 @@ mod tests {
             candidate,
             snapshot: &record,
             recipe,
+            selection: None,
         })
         .expect("wire")
     }
@@ -910,6 +962,7 @@ mod tests {
                 candidate.id(),
                 candidate.materialize(),
                 file_recipe(),
+                None,
                 limit,
             )
         };
@@ -1029,5 +1082,175 @@ mod tests {
         let error = text.to_uppercase().parse::<PlanId>().expect_err("upper");
         assert_eq!(error.kind, "plan id");
         assert!("abc".parse::<PlanId>().is_err());
+    }
+
+    const PINNED_ID: &str = "849947f4dd2d5007068606ed86a03bf5be0c608745c7474ccd64a3a4c3e12cc8";
+    const PINNED_WIRE: &str = concat!(
+        r#"{"format":1,"plan":"849947f4dd2d5007068606ed86a03bf5be0c608745c7474ccd64a3a4c3e12cc8","#,
+        r#""candidate":"68dff54dad568cc1c9c5c1c1fe3982ac3ac5d5b086b264b9d8a0cbb27608e5cb","#,
+        r#""snapshot":{"format":1,"tree":"20ae95f61082efe0a87996a10218c8da321be949c61970e3992d81b741028a98","#,
+        r#""files":[{"path":"a.txt","file":"aead4b78bcb0a03ffffc268ef3108d11a5d3c8707d7bb01ec5a888dccb81ecd8","#,
+        r#""blob":"0d90f28826c6cf29d390cd8e331f08cfbc8423f12c88d5e08f4eca059be7735e","content":{"text":"ok"}}]},"#,
+        r#""recipe":{"kind":"file","path":"a.txt","contains":["ok"],"excludes":[]}}"#
+    );
+
+    fn pinned_plan() -> Plan {
+        Plan::from_snapshot(
+            &Snapshot::new([("a.txt", "ok")]),
+            Recipe::File {
+                path: "a.txt".into(),
+                contains: vec!["ok".into()],
+                excludes: vec![],
+            },
+        )
+        .expect("plan")
+    }
+
+    fn digest(seed: u8) -> BlobId {
+        BlobId::from_bytes([seed; 32])
+    }
+
+    fn bound(seed: u8) -> Plan {
+        let plain = plan();
+        Plan::selected(plain.candidate, plain.snapshot, plain.recipe, digest(seed)).expect("bind")
+    }
+
+    #[test]
+    fn unbound_plans_keep_pinned_bytes_and_identity() {
+        let plan = pinned_plan();
+        assert_eq!(plan.selection(), None);
+        assert_eq!(plan.id().to_string(), PINNED_ID);
+        let bytes = plan.encode().expect("encode");
+        assert_eq!(bytes, PINNED_WIRE.as_bytes());
+        let decoded = Plan::decode(PINNED_WIRE.as_bytes()).expect("decode pinned");
+        assert_eq!(decoded.id().to_string(), PINNED_ID);
+        assert_eq!(decoded.selection(), None);
+        // The shared fixture's identity predates selections too.
+        assert_eq!(
+            self::plan().id().to_string(),
+            "b7e15b814aacb42fe2ad2e6af46f465d83d3943e6af5d20795209284c0ce0fa0"
+        );
+    }
+
+    #[test]
+    fn bound_plans_round_trip_with_a_distinct_identity() {
+        let unbound = plan();
+        let one = bound(1);
+        let two = bound(2);
+        assert_eq!(one.selection(), Some(digest(1)));
+        assert_ne!(one.id(), unbound.id());
+        assert_ne!(one.id(), two.id());
+        assert_eq!(one.candidate(), unbound.candidate());
+        assert_eq!(one.tree(), unbound.tree());
+        assert_eq!(one.recipe(), unbound.recipe());
+        assert_eq!(one.id(), bound(1).id(), "binding is deterministic");
+
+        let bytes = one.encode().expect("encode");
+        let text = String::from_utf8(bytes.clone()).expect("utf-8");
+        assert!(
+            text.ends_with(&format!(r#","selection":"{}"}}"#, digest(1))),
+            "{text}"
+        );
+        let decoded = Plan::decode(&bytes).expect("decode");
+        assert_eq!(decoded.id(), one.id());
+        assert_eq!(decoded.selection(), Some(digest(1)));
+        assert_eq!(decoded.encode().expect("encode"), bytes);
+        assert_eq!(
+            execute(&decoded).expect("run"),
+            execute(&unbound).expect("run")
+        );
+    }
+
+    #[test]
+    fn decode_rejects_stale_swapped_missing_or_null_selections() {
+        let one = bound(1);
+        let unbound = plan();
+
+        // A different selection under the bound identity.
+        let mut value = json(&one);
+        value["selection"] = digest(2).to_string().into();
+        let error = Plan::decode(&reencode(&value)).expect_err("swapped");
+        assert!(error.to_string().contains("claims"), "{error}");
+
+        // Another bound plan's identity with this selection.
+        let mut value = json(&one);
+        value["plan"] = bound(2).id().to_string().into();
+        assert!(Plan::decode(&reencode(&value)).is_err());
+
+        // The selection dropped from a bound request.
+        let mut value = json(&one);
+        value.as_object_mut().expect("object").remove("selection");
+        let error = Plan::decode(&reencode(&value)).expect_err("missing");
+        assert!(error.to_string().contains("claims"), "{error}");
+
+        // A selection attached to an unbound identity.
+        let mut value = json(&unbound);
+        value["selection"] = digest(1).to_string().into();
+        let error = Plan::decode(&reencode(&value)).expect_err("stale");
+        assert!(error.to_string().contains("claims"), "{error}");
+
+        // Explicit null is not the same as absent.
+        let mut value = json(&unbound);
+        value["selection"] = serde_json::Value::Null;
+        let error = Plan::decode(&reencode(&value)).expect_err("null");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("malformed"), "{error}");
+
+        for bad in [
+            serde_json::json!(""),
+            serde_json::json!(digest(1).to_string().to_uppercase()),
+            serde_json::json!(1),
+            serde_json::json!([]),
+        ] {
+            let mut value = json(&one);
+            value["selection"] = bad.clone();
+            let error = Plan::decode(&reencode(&value)).expect_err("invalid selection");
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{bad}: {error}");
+        }
+    }
+
+    #[test]
+    fn decode_requires_canonical_selection_order() {
+        let one = bound(1);
+        let bytes = one.encode().expect("encode");
+        let text = String::from_utf8(bytes).expect("utf-8");
+        let field = format!(r#","selection":"{}""#, digest(1));
+        let moved = text.replacen(&field, "", 1).replacen(
+            r#"{"format":1,"#,
+            &format!(r#"{{"format":1{field},"#),
+            1,
+        );
+        assert_ne!(moved, text);
+        let error = Plan::decode(moved.as_bytes()).expect_err("reordered");
+        assert!(error.to_string().contains("canonical"), "{error}");
+    }
+
+    #[test]
+    fn bound_plans_respect_the_wire_limit() {
+        let base = Snapshot::new([("big.bin", vec![0xff_u8; 1024])]);
+        let candidate = candidate_on(&base, "ship", "dist/app.txt", b"release ok");
+        let unbound = Plan::new(&candidate, file_recipe()).expect("plan");
+        let bind = |limit| {
+            Plan::freeze(
+                unbound.candidate,
+                unbound.snapshot.clone(),
+                unbound.recipe.clone(),
+                Some(digest(7)),
+                limit,
+            )
+        };
+        let length = bind(crate::MAX_WIRE)
+            .expect("bind")
+            .encode()
+            .expect("encode")
+            .len();
+        assert_eq!(
+            length,
+            unbound.encode().expect("encode").len() + r#","selection":"""#.len() + 64
+        );
+        assert!(bind(length).is_ok());
+        let error = bind(length - 1).expect_err("too big");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(error.to_string().contains("limit"), "{error}");
     }
 }

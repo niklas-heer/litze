@@ -64,6 +64,19 @@ else
     cp routing expected
 fi
 jq -n --arg base "$tree" --argjson recipe "$recipe" '{base:$base,recipe:$recipe}' > job
+if [[ ${1:-} == policy ]]; then
+    cat > choose.mr <<'EOF'
+extern fn revision_count() -> Int
+pub fn select() -> String uses [revision_count] {
+    if revision_count() == 0 { "baseline" } else { "draft" }
+}
+EOF
+    jq '{base,selector:{script:"choose.mr",grants:["revision_count"],fuel:10000,memory:1048576,checks:{baseline:.recipe}}}' job > selected
+    mv selected job
+    litze-ci plan store job > plan
+    jq -e '.selection.selected == "baseline"' plan >/dev/null
+    jq '.selection' plan > record
+fi
 litze-ci run store job local > here
 litze-ci run store job ssh:litze-test > there
 jq -e --slurpfile here here '.plan == $here[0].plan and .artifact == $here[0].artifact and .worker == "ssh:litze-test"' there >/dev/null
@@ -74,6 +87,12 @@ jq -e --slurpfile there there '.plan == $there[0].plan and .artifact == $there[0
 id=$(jq -er .id staged)
 mv store offline
 rm "$d/client"
+if [[ ${1:-} == policy ]]; then
+    rm choose.mr job
+    jq -e --slurpfile here here '.plan == $here[0].plan' plan >/dev/null
+    litze-ci replay record | jq -e --slurpfile record record '.replayed == $record[0].id' >/dev/null
+    echo 'Morrow selected the baseline check. Replay matched after removing the script and store.'
+fi
 jq '.worker = "local"' policy > other
 if litze-ci promote other "$id" 2> error; then exit 1; fi
 litze-ci current target | jq -e '. == null' >/dev/null

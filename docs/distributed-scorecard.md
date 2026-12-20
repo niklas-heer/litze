@@ -1,9 +1,10 @@
 # How we’ll assess a distributed Litze
 
-**70/100 on 20 December 2026.** Fourteen experiments pass on one machine.
+**80/100 on 20 December 2026.** Sixteen experiments pass on one machine.
 Two agents can mount the same snapshot on Linux, share downloaded files
 and keep separate edits. After reconnecting, they can exchange saved
-revisions in either order. The same plan runs locally or over SSH, and
+revisions in either order. A Morrow script can choose a check from the
+edited paths. The same plan runs locally or over SSH, and
 a rollout can resume without rebuilding. The [in-memory score](scorecard.md) stays separate.
 
 Give each of the following experiments five points once a repeatable test
@@ -28,7 +29,7 @@ reproduction you can find.
 Treat lost work, unauthorized access, duplicate releases and accepting the
 wrong test result as release blockers regardless of the total.
 
-## Evidence for the first 70 points
+## Evidence for the first 80 points
 
 | Area | Earned | What we observed |
 | --- | ---: | --- |
@@ -36,7 +37,28 @@ wrong test result as release blockers regardless of the total.
 | Storage | 10/15 | The [disk tests](../crates/litze-store/tests/disk.rs) stopped a process at all 29 write boundaries. Every acknowledged record survived. A fresh handle rebuilt the index from the records. Garbage collection remains open. |
 | Synchronization | 15/15 | The [TCP tests](../crates/litze-sync/tests/network.rs) reconnected two writers to a third store in both orders. Interrupted uploads and downloads resumed with only missing records. After a lost reply and server restart, one release remained with the original evidence and both drafts. |
 | Mounted workspaces | 15/15 | The [Linux tests](../crates/litze-mount/tests/client.rs) read the pinned version after the origin changed, retained a private edit through eviction and remount, and returned distinct errors for missing content and deletion. |
+| Morrow extensions | 10/10 | A [recorded choice](policies.md) replayed offline. Denied capabilities and exhausted budgets stopped planning and left the candidate intact. |
 | Verification and delivery | 15/15 | A local run and an SSH worker returned identical files. Stale and untrusted results failed. A [restarted rollout](delivery.md) promoted the bytes that passed. |
+
+## How we tested Morrow extensions
+
+Each experiment earns five points.
+
+- The [coordinator tests](../crates/litze-ci/tests/coordinator.rs)
+  removed the script and store before replaying a decision. A different
+  script choosing the same recipe invalidated the earlier approval.
+  The [policy tests](../crates/litze-ci/tests/policy.rs) rejected a
+  different engine version and altered inputs.
+- A script declared a host function without permission. Litze refused
+  it even when the script never called that function. The [runtime tests](../crates/litze-ci/src/policy/runtime.rs)
+  exhausted fuel, memory and call depth. The policy tests compared
+  the candidate before and after failure and ran a valid policy again.
+  For all eight subsets of three drafts, the script finished at its
+  measured fuel cost and failed with one unit less.
+
+Run `cargo test --locked -p litze-ci` to repeat these checks.
+The [performance measurements](policies.md#measurements) cover a small
+in-memory example and earn no scale points.
 
 ## How we tested verification and delivery
 
@@ -79,5 +101,5 @@ stops both peers before they transfer even unrelated drafts. The
 position and measurements for small stores.
 
 The [local recovery tests](storage.md) stop processes. Only the simulator
-discards unsynced state. All other areas have zero points. We have yet to
+discards unsynced state. Scale remains at 0/15. We have yet to
 test independent machines, hostile code or large histories.

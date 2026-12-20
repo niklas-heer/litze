@@ -165,3 +165,116 @@ fn active_release_survives_an_interrupted_upgrade_and_late_retry() {
     assert_eq!(call(dir, &["cat", "live"]).stdout, b"old");
     assert_eq!(ok(dir, &["current", "live"]), new);
 }
+
+#[cfg(feature = "morrow")]
+fn scripted(dir: &Path) -> Value {
+    fs::create_dir(dir.join("ops")).unwrap();
+    fs::write(
+        dir.join("ops/routing.mr"),
+        include_str!("../examples/routing.mr"),
+    )
+    .unwrap();
+    let mut job = fixture(dir);
+    let retry = job.as_object_mut().unwrap().remove("recipe").unwrap();
+    job["selector"] = json!({
+        "script":"routing.mr", "grants":["changed"], "fuel":10000, "memory":1_048_576,
+        "checks":{"retry":retry, "basic":{"kind":"file","path":"routing","contains":["old"],"excludes":[]}}
+    });
+    job
+}
+
+#[cfg(feature = "morrow")]
+#[test]
+fn a_live_selection_binds_approval_and_replays_offline() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let job = scripted(dir);
+    let mut baseline = job.clone();
+    baseline["revisions"] = json!([]);
+    baseline["decisions"] = json!([]);
+    save(dir, "ops/job", &baseline);
+    let plan = ["plan", "store", "ops/job"];
+    assert_eq!(ok(dir, &plan)["selection"]["selected"], "basic");
+
+    save(dir, "ops/job", &job);
+    let original = ok(dir, &plan);
+    assert_eq!(original["selection"]["selected"], "retry");
+    assert_eq!(original["selection"]["paths"], json!(["routing"]));
+    assert_eq!(original["recipe"], job["selector"]["checks"]["retry"]);
+    let run = ok(dir, &["run", "store", "ops/job", "local"]);
+    assert_eq!(run["plan"], original["plan"]);
+    save(dir, "record", &original["selection"]);
+    save(
+        dir,
+        "approval",
+        &json!({"worker":"local","plan":original["plan"],"previous":"empty","target":"live"}),
+    );
+    let stage = ["stage", "store", "ops/job", "approval"];
+    let receipt = ok(dir, &stage);
+    assert_eq!(receipt["artifact"], run["artifact"]);
+
+    // Identical choice and recipe, different policy source.
+    fs::write(
+        dir.join("ops/routing.mr"),
+        r#"pub fn select() -> String { "retry" }"#,
+    )
+    .unwrap();
+    let revised = ok(dir, &plan);
+    assert_eq!(original["recipe"], revised["recipe"]);
+    assert_ne!(original["plan"], revised["plan"]);
+    denied(dir, &stage);
+    assert_eq!(ok(dir, &["current", "live"]), Value::Null);
+    fs::remove_dir_all(dir.join("store")).unwrap();
+    fs::remove_dir_all(dir.join("ops")).unwrap();
+    let replayed = ok(dir, &["replay", "record"]);
+    assert_eq!(replayed["replayed"], original["selection"]["id"]);
+    assert_eq!(replayed["selected"], "retry");
+    let mut forged = original["selection"].clone();
+    forged["selected"] = json!("basic");
+    save(dir, "record", &forged);
+    denied(dir, &["replay", "record"]);
+    assert_eq!(ok(dir, &["current", "live"]), Value::Null);
+}
+
+#[cfg(feature = "morrow")]
+#[test]
+fn failed_selection_creates_no_target_state() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let job = scripted(dir);
+    save(dir, "ops/job", &job);
+    let plan = ["plan", "store", "ops/job"];
+    let good = ok(dir, &plan);
+    save(
+        dir,
+        "approval",
+        &json!({"worker":"local","plan":good["plan"],"previous":"empty","target":"live"}),
+    );
+    for (field, bad) in [
+        ("grants", json!([])),
+        ("fuel", json!(1)),
+        ("memory", json!(1)),
+        ("script", json!("../ops/routing.mr")),
+        ("script", json!("/does/not/exist")),
+        (
+            "checks",
+            json!({"basic":job["selector"]["checks"]["basic"]}),
+        ),
+    ] {
+        let mut other = job.clone();
+        other["selector"][field] = bad;
+        save(dir, "ops/job", &other);
+        denied(dir, &plan);
+        denied(dir, &["stage", "store", "ops/job", "approval"]);
+        assert_eq!(fs::read_dir(dir.join("live")).unwrap().count(), 0);
+    }
+    let mut mixed = job.clone();
+    mixed["recipe"] = job["selector"]["checks"]["basic"].clone();
+    save(dir, "ops/job", &mixed);
+    denied(dir, &plan);
+    mixed["selector"] = Value::Null;
+    save(dir, "ops/job", &mixed);
+    denied(dir, &plan);
+    save(dir, "ops/job", &job);
+    assert_eq!(ok(dir, &plan), good);
+}

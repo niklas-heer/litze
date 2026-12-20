@@ -47,6 +47,11 @@ Use the IDs from the [store](storage.md), including any
 [mounted workspace checkpoints](mount.md). Litze composes the revisions
 and refuses unresolved conflicts. Omit both lists to test the base alone.
 
+For different checks depending on the edits, replace `recipe` with
+a [Morrow selector](policies.md). The coordinator includes the selection
+record ID in the plan. Changing the script, limits, grants or available
+recipes changes the plan ID even when the script picks the same check.
+
 ## Choose a worker
 
 For a remote run, install the same `litze-ci` binary version on the worker’s

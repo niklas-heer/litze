@@ -1,0 +1,9 @@
+extern fn changed(path: String) -> Bool
+
+pub fn select() -> String uses [changed] {
+    if changed("routing") {
+        "retry"
+    } else {
+        "basic"
+    }
+}

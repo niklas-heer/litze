@@ -13,7 +13,7 @@ the experiment. Nobody has to put their work back.
 That’s the experience we want. The [prototype](../README.md) handles
 in-memory workspaces, whole-file conflicts and checks. You can try
 [local recovery](storage.md), [sync between trusted stores](sync.md),
-[Linux mounts](mount.md) and [verification and delivery](delivery.md).
+[Linux mounts](mount.md) and [delivery](delivery.md).
 The rest of this page describes a possible design. It assumes no Git repository or protocol.
 
 ## Browse everything you can use
@@ -68,13 +68,12 @@ contributor is allowed to see.
 
 Today you can [freeze a plan](delivery.md) and run it here or over SSH.
 A separate operator policy chooses which plan and worker can supply the
-next file to a delivery target. We want projects to be able to choose
-the checks automatically.
+next file to a delivery target.
 
-The Rust host could give a small [Morrow](https://morrow-lang.org/) function
-a summary of the edits. A project might require a compatibility test when
-a public interface changes. Let the function choose checks from a registry.
-The host controls access to files, processes and the network.
+A project can already [choose a check with Morrow](policies.md). Give
+the script permission to query changed paths and it can request a
+compatibility check when an interface file changes. We want to support
+several required checks and expose richer facts about public interfaces.
 
 Freeze the source, dependencies, tests, fixtures, toolchain and platform
 before choosing a worker. **Reproduce here** should run that plan locally
@@ -103,8 +102,8 @@ diagnosis with all 256 ways a check can behave across three changes. The
 [local store](storage.md) runs its write protocol against a simulated
 directory and a real one. The [sync tests](sync.md) reconnect offline
 writers and restart a server on one machine. The remaining
-[distributed experiments](distributed-scorecard.md) include garbage collection,
-extension policies and scale tests.
+[distributed experiments](distributed-scorecard.md) include garbage collection
+and scale tests.
 
 The bigger question is how much attention this saves. Give teams the same
 failure with ten concurrent changes. Measure the time to identify the

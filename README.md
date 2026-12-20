@@ -143,6 +143,17 @@ that the network is down. The file stays in the listing.
 To run the two-agent tests on Linux with `/dev/fuse` and `fusermount3`,
 use `mise run mount-test`.
 
+## Choose checks from the edits
+
+An agent fixes the guide. Another changes how the warehouse handles
+shipment retries. Litze can run a basic check for the guide and require
+the order ID check whenever routing changes. If that check fails, you
+can keep the guide and send the routing change back for a fix.
+
+Run `mise run policy-demo` to see the [Morrow script](crates/litze-ci/examples/routing.mr)
+choose a check and replay its decision offline. The [policy guide](docs/policies.md)
+shows how to grant access to specific facts and limit script execution.
+
 ## Ship what passed
 
 The build worker goes offline after testing the new warehouse routing
@@ -168,14 +179,19 @@ The separate `litze-sync` command exchanges whole stores while writers
 are idle. The Linux mount supports regular files and implicit directories.
 It buffers whole files. Delivery targets one file in a trusted local
 directory. Container builds require Linux and rootless Podman.
-Morrow policies and multi-machine deployments are still proposals.
+Morrow can choose one check from a trusted registry. Multi-machine
+deployments are still a proposal.
 
 The [prototype scorecard](docs/scorecard.md) and [benchmarks](docs/performance.md)
 cover in-memory work. The [design proposal](docs/vision.md) describes
-shared components and extension policies. A separate [set of experiments](docs/distributed-scorecard.md)
+shared components and future checks. A separate [set of experiments](docs/distributed-scorecard.md)
 covers the work needed before a team can depend on a server.
 
 ## Development
+
+The default workspace build uses Rust 1.97 or newer for Morrow.
+Use `cargo test --locked --workspace --no-default-features` on Rust
+1.85 to test the workspace without the script runtime.
 
 ```sh
 cargo fmt --all -- --check
@@ -187,6 +203,7 @@ cargo run --locked --quiet --example warehouse
 cargo run --locked --quiet -p litze-store --example recover
 cargo run --locked --quiet -p litze-sync --example offline
 cargo run --locked --quiet -p litze-ci --example delivery
+cargo run --locked --quiet -p litze-ci --example policy
 ```
 
 With [mise](https://mise.jdx.dev/), run `mise install` and `mise run check`

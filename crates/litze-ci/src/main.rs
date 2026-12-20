@@ -4,11 +4,13 @@ use std::{
     env,
     error::Error,
     fs,
-    io::{self, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
 };
 
 use litze::{BlobId, DecisionId, RevisionId, TreeId, compose_with};
+#[cfg(feature = "morrow")]
+use litze_ci::policy::{self, Record, Selector};
 use litze_ci::{Plan, PlanId, Recipe, Target, Worker, run, serve};
 use litze_store::{Disk, Store};
 use serde::{Deserialize, Serialize};
@@ -37,16 +39,101 @@ struct Job {
     revisions: Vec<RevisionId>,
     #[serde(default)]
     decisions: Vec<DecisionId>,
-    recipe: Recipe,
+    #[serde(default, deserialize_with = "present")]
+    recipe: Option<Recipe>,
+    #[cfg(feature = "morrow")]
+    #[serde(default, deserialize_with = "present")]
+    selector: Option<SelectorFile>,
 }
 
-fn plan(store: &str, job: &str) -> Result<Plan> {
-    let job: Job = serde_json::from_slice(&fs::read(job)?)?;
+// Reject explicit nulls. A misspelled or incomplete selector must never
+// fall back to a fixed recipe.
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    de: D,
+) -> std::result::Result<Option<T>, D::Error> {
+    T::deserialize(de).map(Some)
+}
+
+#[cfg(feature = "morrow")]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SelectorFile {
+    script: String,
+    grants: std::collections::BTreeSet<String>,
+    fuel: u64,
+    memory: u64,
+    checks: std::collections::BTreeMap<String, Recipe>,
+}
+
+#[cfg(feature = "morrow")]
+impl SelectorFile {
+    fn load(self, job: &Path) -> Result<Selector> {
+        use std::os::unix::fs::OpenOptionsExt;
+        if Path::new(&self.script).file_name().and_then(|n| n.to_str()) != Some(&self.script) {
+            return Err("script must be a filename next to the job".into());
+        }
+        let path = job.with_file_name(self.script);
+        let file = fs::File::options()
+            .read(true)
+            .custom_flags((nix::fcntl::OFlag::O_NOFOLLOW | nix::fcntl::OFlag::O_NONBLOCK).bits())
+            .open(&path)?;
+        if !file.metadata()?.is_file() {
+            return Err("script must be a regular file".into());
+        }
+        let mut source = String::new();
+        file.take(16 * 1024 + 1).read_to_string(&mut source)?;
+        if source.len() > 16 * 1024 {
+            return Err("script exceeds 16 KiB".into());
+        }
+        Ok(Selector {
+            source,
+            grants: self.grants,
+            fuel: self.fuel,
+            memory: self.memory,
+            checks: self.checks,
+        })
+    }
+}
+
+struct Frozen {
+    plan: Plan,
+    #[cfg(feature = "morrow")]
+    selection: Option<Record>,
+}
+
+impl Frozen {
+    fn report(&self) -> Result<()> {
+        let p = &self.plan;
+        let info =
+            json!({"plan":p.id(),"candidate":p.candidate(),"tree":p.tree(),"recipe":p.recipe()});
+        #[cfg(feature = "morrow")]
+        if let Some(record) = &self.selection {
+            let mut selected = info;
+            selected
+                .as_object_mut()
+                .ok_or("invalid plan output")?
+                .insert("selection".into(), serde_json::to_value(record)?);
+            return print(&selected);
+        }
+        print(&info)
+    }
+}
+
+fn read_json<T: serde::de::DeserializeOwned>(path: &str, limit: u64) -> Result<T> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(limit + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(format!("{path} exceeds {limit} bytes").into());
+    }
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+fn plan(store: &str, path: &str) -> Result<Frozen> {
+    let job: Job = read_json(path, 64 * 1024 * 1024)?;
     let store = Store::new(Disk::open(store)?);
     let base = store.snapshot(job.base)?;
-    if job.revisions.is_empty() && job.decisions.is_empty() {
-        return Ok(Plan::from_snapshot(&base, job.recipe)?);
-    }
     let changes = job
         .revisions
         .into_iter()
@@ -57,8 +144,36 @@ fn plan(store: &str, job: &str) -> Result<Plan> {
         .into_iter()
         .map(|id| store.decision(id))
         .collect::<std::result::Result<Vec<_>, _>>()?;
-    let candidate = compose_with(&base, &changes, &choices)?;
-    Ok(Plan::new(&candidate, job.recipe)?)
+    let candidate = if changes.is_empty() && choices.is_empty() {
+        None
+    } else {
+        Some(compose_with(&base, &changes, &choices)?)
+    };
+    #[cfg(feature = "morrow")]
+    if let Some(script) = job.selector {
+        if job.recipe.is_some() {
+            return Err("choose either recipe or selector".into());
+        }
+        let selector = script.load(Path::new(path))?;
+        let (plan, record) = match &candidate {
+            None => policy::select_snapshot(&base, &selector)?,
+            Some(c) => policy::select(c, &selector)?,
+        };
+        return Ok(Frozen {
+            plan,
+            selection: Some(record),
+        });
+    }
+    let recipe = job.recipe.ok_or("missing verification recipe")?;
+    let plan = match &candidate {
+        None => Plan::from_snapshot(&base, recipe)?,
+        Some(c) => Plan::new(c, recipe)?,
+    };
+    Ok(Frozen {
+        plan,
+        #[cfg(feature = "morrow")]
+        selection: None,
+    })
 }
 
 #[derive(Deserialize)]
@@ -105,7 +220,7 @@ fn stage(store: &str, job: &str, path: &str) -> Result<()> {
     if policy.target.starts_with(&root) || root.starts_with(&policy.target) {
         return Err("keep the target and store separate".into());
     }
-    let frozen = plan(store, job)?;
+    let frozen = plan(store, job)?.plan;
     if policy.plan != frozen.id() {
         return Err(format!("expected plan {}, got {}", policy.plan, frozen.id()).into());
     }
@@ -124,16 +239,23 @@ fn cli(args: &[String]) -> Result<()> {
         [cmd] if cmd == "worker" => Ok(serve(io::stdin().lock(), io::stdout().lock())?),
         [cmd] if cmd == "--help" || cmd == "-h" => {
             println!("{HELP}");
+            #[cfg(feature = "morrow")]
+            println!(
+                "\nA job can use a Morrow selector instead of a fixed recipe.\n  litze-ci replay RECORD           Recheck a saved selection offline"
+            );
             Ok(())
         }
-        [cmd, store, job] if cmd == "plan" => {
-            let p = plan(store, job)?;
+        [cmd, store, job] if cmd == "plan" => plan(store, job)?.report(),
+        #[cfg(feature = "morrow")]
+        [cmd, path] if cmd == "replay" => {
+            let record: Record = read_json(path, 8 * 1024 * 1024)?;
+            policy::replay(&record)?;
             print(
-                &json!({"plan":p.id(),"candidate":p.candidate(),"tree":p.tree(),"recipe":p.recipe()}),
+                &json!({"replayed":record.id, "selected":record.selected, "fuel_used":record.fuel_used}),
             )
         }
         [cmd, store, job, endpoint] if cmd == "run" => {
-            let p = plan(store, job)?;
+            let p = plan(store, job)?.plan;
             let verified = run(&p, &endpoint.parse()?)?;
             print(
                 &json!({"plan":verified.plan(),"worker":verified.worker(),"artifact":verified.artifact(),"bytes":verified.bytes().len()}),

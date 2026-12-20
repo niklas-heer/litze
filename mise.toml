@@ -23,6 +23,7 @@ run = [
   "cargo run --locked --quiet -p litze-store --example recover",
   "cargo run --locked --quiet -p litze-sync --example offline",
   "cargo run --locked --quiet -p litze-ci --example delivery",
+  "cargo run --locked --quiet -p litze-ci --example policy",
 ]
 
 [tasks.score]
@@ -86,3 +87,18 @@ run = "cargo run --locked --quiet -p litze-ci --example delivery"
 [tasks.delivery-container-test]
 description = "Exercise the build and test containers with a local Alpine image"
 run = "cargo test --locked -p litze-ci --lib container::tests::podman -- --ignored"
+
+[tasks.policy-demo]
+description = "Choose a check from the edited paths and replay the decision offline"
+run = "cargo run --locked --quiet -p litze-ci --example policy"
+
+[tasks.policy-cost]
+description = "Measure verification plans with and without Morrow, and offline replay"
+run = "cargo run --release --locked -p litze-ci --example policy_cost"
+
+[tasks.policy-test]
+description = "Verify a selected check locally and over SSH, then replay offline"
+run = [
+  "cargo build --locked --release -p litze-ci -p litze-mount --bins",
+  "bash crates/litze-ci/tests/loopback.sh policy",
+]
