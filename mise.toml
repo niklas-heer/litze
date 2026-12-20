@@ -28,6 +28,28 @@ run = [
   "cargo run --locked --quiet -p litze-ci --example policy",
 ]
 
+[tasks.preview-check]
+description = "Install the developer preview into a temporary root and run the agents example against it"
+run = '''
+set -eu
+version=$(sed -n '/^\[package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+[ -n "$version" ] || { echo "preview-check: no version in Cargo.toml" >&2; exit 1; }
+work=$(mktemp -d "${TMPDIR:-/tmp}/litze-preview.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+root=$(cd "$work" && pwd -P)/root
+cargo install --locked --quiet --path . --root "$root" --target-dir "${CARGO_TARGET_DIR:-target}"
+LITZE_BIN="$root/bin/litze"
+export LITZE_BIN
+[ -x "$LITZE_BIN" ] || { echo "preview-check: $LITZE_BIN was not installed" >&2; exit 1; }
+got=$("$LITZE_BIN" --version)
+[ "$got" = "litze $version" ] || { echo "preview-check: expected 'litze $version', got '$got'" >&2; exit 1; }
+"$LITZE_BIN" --help | grep -q '^Usage: litze ' || { echo "preview-check: unexpected help output" >&2; exit 1; }
+cargo run --release --locked --quiet --example agents
+echo "preview-check: litze $version installed and verified"
+'''
+
 [tasks.site-build]
 description = "Render the homepage, guides, search index and data into scratch/site"
 run = "cargo run --locked --quiet --manifest-path tools/site/Cargo.toml"
