@@ -19,6 +19,8 @@
 
 #[path = "simulation/harness.rs"]
 mod harness;
+#[path = "simulation/replay.rs"]
+mod replay;
 #[path = "simulation/world.rs"]
 mod world;
 
@@ -81,13 +83,23 @@ fn every_cut_recovers_and_retries_idempotently() {
                 cases.push((Fault::CrashBefore, mode));
                 cases.push((Fault::CrashAfter, mode));
             }
-            for fault in [Fault::FailBefore, Fault::FailAfter, Fault::RaceEqual] {
+            if call.starts_with("install(") {
+                cases.push((Fault::RaceEqual, Reboot::Lose));
+            }
+            for fault in [Fault::FailBefore, Fault::FailAfter] {
                 cases.push((fault, Reboot::Lose));
             }
             for (fault, mode) in cases {
                 let mut h = Harness::prepared(&universe, prereqs).unwrap_or_else(|v| panic!("{v}"));
                 let result = (|| {
-                    h.act(0, target, Some((offset, fault)), mode)?;
+                    let acknowledged = h.act(0, target, Some((offset, fault)), mode)?;
+                    if fault == Fault::RaceEqual {
+                        if !acknowledged {
+                            return Err(Violation("matching race winner was refused".into()));
+                        }
+                        // A retry would hide a missing sync in the race path.
+                        h.crash(Reboot::Lose)?;
+                    }
                     if h.last_fired != Some(fault) {
                         return Err(Violation("the armed fault did not fire".into()));
                     }
@@ -424,4 +436,37 @@ fn the_simulated_directory_loses_only_unsynced_state() {
         3,
         "the torn stage stays private"
     );
+}
+
+#[test]
+fn competing_evidence_confirms_a_visible_release_before_reporting_conflict() {
+    let universe = Universe::new();
+    let prereqs = [
+        Action::Snapshot,
+        Action::Revision(0),
+        Action::Revision(1),
+        Action::Decision(0),
+    ];
+    let publish = Action::Publish(Universe::CHOSE_A);
+    let calls = calls_of(&universe, &prereqs, publish);
+    let expected = &universe.expected[Universe::CHOSE_A];
+    let key = format!("release-{}", expected.candidate);
+    let mut h = Harness::prepared(&universe, &prereqs).unwrap();
+    ensure(leave_unsynced(&mut h, publish, calls.len() - 1, &key));
+    // A read alone does not confirm durability.
+    assert!(h.stores[1].release(expected.candidate).is_ok());
+    assert!(!h.world.borrow().is_durable(&key));
+    assert!(
+        !h.act(
+            1,
+            Action::Publish(Universe::CHOSE_A_OTHER_EVIDENCE),
+            None,
+            Reboot::Lose
+        )
+        .unwrap()
+    );
+    assert!(h.world.borrow().is_durable(&key));
+    ensure(h.crash(Reboot::Lose));
+    let release = h.stores[0].release(expected.candidate).unwrap();
+    assert!(release_matches(&universe, &release, expected));
 }

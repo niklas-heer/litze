@@ -1,6 +1,6 @@
 # How we’ll assess a distributed Litze
 
-**30/100 on 20 December 2026.** The first six experiments pass on one
+**25/100 on 20 December 2026.** Five experiments pass on one
 machine. Litze can recover a local release when the process stops before
 the caller gets a reply. We have yet to test clients reconnecting to a
 server. The [in-memory score](scorecard.md) stays separate.
@@ -27,13 +27,13 @@ reproduction you can find.
 Treat lost work, unauthorized access, duplicate releases and accepting the
 wrong test result as release blockers regardless of the total.
 
-## Evidence for the first 30 points
+## Evidence for the first 25 points
 
 | Area | Earned | What we observed |
 | --- | ---: | --- |
-| Simulation | 15/15 | A missing directory sync in a disposable copy lost a snapshot at seed 14, step count 1. Replaying it reproduced the failure. The [model](../crates/litze-store/tests/simulation/harness.rs) checked 100,000 actions across 1,000 seeds. The simulator and the disk driver both reproduced a lost publication reply. |
+| Simulation | 15/15 | A missing directory sync in a disposable copy lost a snapshot at seed 14, step count 1. Replaying it reproduced the failure. The [model](../crates/litze-store/tests/simulation/harness.rs) checked 100,000 actions across 1,000 seeds. The [replay test](../crates/litze-store/tests/simulation/replay.rs) matched the simulator’s exact calls and lost reply against a real disk writer in a child process. |
 | Storage | 10/15 | The [disk tests](../crates/litze-store/tests/disk.rs) stopped a process at all 29 write boundaries. Every acknowledged record survived. A fresh handle rebuilt the index from the records. Garbage collection remains open. |
-| Synchronization | 5/15 | After the last directory sync, the writer exited without replying. Retrying locally returned the original release once, with both drafts and the recorded decision intact. Transfer and reconnection remain open. |
+| Synchronization | 0/15 | The local retry kept both drafts and exactly one release. We still need to lose the server’s reply and retry over a network. |
 
 The [test commands and measurements](storage.md) describe the filesystem
 assumptions and the failure model. The real driver tests stop processes.

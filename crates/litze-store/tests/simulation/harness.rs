@@ -241,7 +241,7 @@ enum State {
     Absent,
     /// May exist, written by one of these plans (0 for non-releases).
     Maybe(BTreeSet<usize>),
-    /// Acknowledged with this plan: it must survive every crash.
+    /// Acknowledged or recovered after reboot. Must survive every later crash.
     Acked(usize),
 }
 
@@ -417,8 +417,17 @@ impl<'u> Harness<'u> {
             _ => {}
         }
         let succeeded = result.is_ok();
-        self.model
-            .record(self.universe, action, succeeded, fired.is_some());
+        // An interrupted dependency read cannot have created our record.
+        let attempted_install = self
+            .last_calls
+            .iter()
+            .any(|call| call.starts_with("install("));
+        self.model.record(
+            self.universe,
+            action,
+            succeeded,
+            fired.is_some() && attempted_install,
+        );
         if self.world.borrow().is_down() {
             self.crash(reboot)?;
         } else {
@@ -506,9 +515,7 @@ impl<'u> Harness<'u> {
                     return violation(format!("acknowledged {rec:?} was lost"));
                 }
                 (State::Maybe(_), Some(&plan)) if rebooted => {
-                    self.model
-                        .states
-                        .insert(rec, State::Maybe(BTreeSet::from([plan])));
+                    self.model.states.insert(rec, State::Acked(plan));
                 }
                 (State::Maybe(_), None) if rebooted => {
                     self.model.states.insert(rec, State::Absent);

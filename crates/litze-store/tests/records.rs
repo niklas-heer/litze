@@ -629,3 +629,65 @@ fn reads_never_write() -> TestResult {
     assert_eq!(store.into_backend().files, snapshot);
     Ok(())
 }
+
+#[test]
+fn retries_diagnose_corruption_without_replacing_damaged_records() -> TestResult {
+    let Conflicted {
+        mut store,
+        base,
+        left,
+        right,
+        decision,
+    } = conflicted()?;
+    let revisions = [left.revision_id(), right.revision_id()];
+    let decisions = [decision.id()];
+    let candidate = compose_with(
+        &base,
+        &[left.clone(), right],
+        std::slice::from_ref(&decision),
+    )?;
+    let checked = candidate.check(&[&pass("test")]);
+    let release = store.publish(&checked, base.tree_id(), &revisions, &decisions)?;
+    for (name, id) in [
+        ("tree", base.tree_id().to_string()),
+        ("revision", left.revision_id().to_string()),
+        ("decision", decision.id().to_string()),
+        ("release", release.candidate.to_string()),
+    ] {
+        let key = format!("{name}-{id}");
+        let broken = b"{corrupt".to_vec();
+        let original = store
+            .backend_mut()
+            .files
+            .insert(key.clone(), broken.clone())
+            .ok_or("missing target")?;
+        let err = match name {
+            "tree" => store.put_snapshot(&base).err(),
+            "revision" => store.put_revision(&left).err(),
+            "decision" => store.put_decision(&decision).err(),
+            _ => store
+                .publish(&checked, base.tree_id(), &revisions, &decisions)
+                .err(),
+        };
+        assert!(
+            matches!(err, Some(Error::Malformed {key: ref record, ..}) if record == &key),
+            "{err:?}"
+        );
+        assert_eq!(
+            store.backend_mut().files.insert(key, original),
+            Some(broken)
+        );
+    }
+    let key = format!("release-{}", release.candidate);
+    store
+        .backend_mut()
+        .files
+        .get_mut(&key)
+        .ok_or("missing release")?
+        .push(b' ');
+    assert!(matches!(
+        store.publish(&checked, base.tree_id(), &revisions, &decisions),
+        Err(Error::Inconsistent { .. })
+    ));
+    Ok(())
+}

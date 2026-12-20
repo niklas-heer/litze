@@ -15,7 +15,7 @@ use litze::{
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::backend::{Backend, Dependencies, persist};
+use crate::backend::{Backend, Dependencies, Write, persist};
 
 /// The release manifest format written by this version.
 const RELEASE_FORMAT: u32 = 1;
@@ -264,20 +264,32 @@ impl<B: Backend> Store<B> {
         &mut self.backend
     }
 
+    /// A valid but differently encoded record cannot satisfy an exact retry.
+    fn noncanonical(key: String) -> Error {
+        Error::Inconsistent {
+            key,
+            reason: "stored bytes differ from the canonical encoding",
+        }
+    }
+
     /// Stores a snapshot.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Io`] when the write fails or a different record
-    /// already holds the name.
+    /// Returns [`Error::Io`] when the write fails or a validation error
+    /// when a different record already holds the name.
     pub fn put_snapshot(&mut self, base: &Snapshot) -> Result<TreeId, Error> {
         let id = base.tree_id();
-        persist(
+        if persist(
             &mut self.backend,
             &tree_key(id),
             &encode(&base.to_record())?,
             Dependencies::None,
-        )?;
+        )? == Write::Different
+        {
+            self.snapshot(id)?;
+            return Err(Self::noncanonical(tree_key(id)));
+        }
         Ok(id)
     }
 
@@ -301,12 +313,16 @@ impl<B: Backend> Store<B> {
             });
         }
         let id = change.revision_id();
-        persist(
+        if persist(
             &mut self.backend,
             &revision_key(id),
             &encode(&record)?,
             Dependencies::Stored,
-        )?;
+        )? == Write::Different
+        {
+            self.revision(id)?;
+            return Err(Self::noncanonical(revision_key(id)));
+        }
         Ok(id)
     }
 
@@ -328,12 +344,16 @@ impl<B: Backend> Store<B> {
             source,
         })?;
         Loader::new(&self.backend).check_decision_links(&key, decision)?;
-        persist(
+        if persist(
             &mut self.backend,
             &key,
             &encode(&record)?,
             Dependencies::Stored,
-        )?;
+        )? == Write::Different
+        {
+            self.decision(id)?;
+            return Err(Self::noncanonical(decision_key(id)));
+        }
         Ok(id)
     }
 
@@ -413,19 +433,17 @@ impl<B: Backend> Store<B> {
                 .collect(),
         };
         let bytes = encode(&ReleaseRecord::of(&release))?;
-        match persist(&mut self.backend, &key, &bytes, Dependencies::Stored) {
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
-                // A failed private stage allocation can also report AlreadyExists.
-                match self.backend.read(&key)? {
-                    Some(existing) if existing != bytes => {
-                        Err(Error::ReleaseConflict { candidate })
-                    }
-                    _ => Err(Error::Io(err)),
-                }
+        if persist(&mut self.backend, &key, &bytes, Dependencies::Stored)? == Write::Different {
+            let existing = self.release(candidate)?;
+            if existing == release {
+                return Err(Self::noncanonical(key));
             }
-            Err(err) => Err(Error::Io(err)),
-            Ok(()) => Ok(release),
+            // Another writer may have linked a valid competing release
+            // without making the name durable. Confirm it before reporting it.
+            self.backend.sync_dir()?;
+            return Err(Error::ReleaseConflict { candidate });
         }
+        Ok(release)
     }
 
     /// Loads a release and replays its inputs to confirm its tree and
@@ -452,6 +470,11 @@ impl<B: Backend> Store<B> {
 
     /// Validates every record and lists them, sorted. Any unknown name or
     /// invalid record fails the whole rebuild. Private stages are skipped.
+    ///
+    /// Stop writers for the duration of this scan. Directory enumeration
+    /// does not give a consistent snapshot during concurrent installations.
+    /// Reads can see installed names before the writer confirms durability.
+    /// Retry an interrupted write to obtain a durable acknowledgement.
     ///
     /// # Errors
     ///

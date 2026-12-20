@@ -138,7 +138,7 @@ impl Backend for Disk {
     fn stage(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.clear_stage()?;
         let mut attempts = 0;
-        let (path, file) = loop {
+        let (path, mut file) = loop {
             let path = self.dir.join(stage_name());
             match OpenOptions::new()
                 .write(true)
@@ -156,18 +156,25 @@ impl Backend for Disk {
                 Err(err) => return Err(err),
             }
         };
-        let meta = file.metadata()?;
-        // Record the stage before writing so a failed write is still cleared.
-        let stage = Stage {
+        // A failed write must never leave an installable partial file.
+        let result = file
+            .write_all(bytes)
+            .and_then(|()| file.flush())
+            .and_then(|()| file.metadata());
+        let meta = match result {
+            Ok(meta) => meta,
+            Err(error) => {
+                let _ = fs::remove_file(path);
+                return Err(error);
+            }
+        };
+        self.stage = Some(Stage {
             path,
             file,
             dev: meta.dev(),
             ino: meta.ino(),
-        };
-        self.stage = Some(stage);
-        let file = &mut self.active()?.file;
-        file.write_all(bytes)?;
-        file.flush()
+        });
+        Ok(())
     }
 
     fn sync_staged(&mut self) -> io::Result<()> {

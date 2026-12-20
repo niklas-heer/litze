@@ -61,14 +61,12 @@ pub trait Backend {
     fn sync_dir(&mut self) -> io::Result<()>;
 }
 
-fn require_equal(key: &str, existing: &[u8], expected: &[u8]) -> io::Result<()> {
-    if existing != expected {
-        return Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            format!("record {key} already exists with different bytes"),
-        ));
-    }
-    Ok(())
+/// A byte mismatch needs domain validation before classifying it as
+/// corruption or a competing release. Keep I/O failures separate.
+#[derive(PartialEq, Eq)]
+pub(crate) enum Write {
+    Stored,
+    Different,
 }
 
 #[derive(Clone, Copy)]
@@ -84,10 +82,13 @@ pub(crate) fn persist(
     key: &str,
     bytes: &[u8],
     dependencies: Dependencies,
-) -> io::Result<()> {
+) -> io::Result<Write> {
     if let Some(existing) = backend.read(key)? {
-        require_equal(key, &existing, bytes)?;
-        return backend.sync_dir();
+        if existing != bytes {
+            return Ok(Write::Different);
+        }
+        backend.sync_dir()?;
+        return Ok(Write::Stored);
     }
 
     // A previous writer may have installed a dependency without syncing
@@ -96,16 +97,24 @@ pub(crate) fn persist(
     if matches!(dependencies, Dependencies::Stored) {
         backend.sync_dir()?;
     }
-    backend.stage(bytes)?;
-    backend.sync_staged()?;
-    match backend.install(key) {
-        Ok(()) => backend.clear_stage()?,
+    if let Err(error) = backend.stage(bytes).and_then(|()| backend.sync_staged()) {
+        let _ = backend.clear_stage();
+        return Err(error);
+    }
+    let installed = backend.install(key);
+    // Even an ambiguous install can only have linked the private file.
+    // Removing our own staging name never removes the installed name.
+    let cleanup = backend.clear_stage();
+    match installed {
+        Ok(()) => cleanup?,
         Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
-            backend.clear_stage()?;
-            let winner = backend.read(key)?.ok_or(err)?;
-            require_equal(key, &winner, bytes)?;
+            cleanup?;
+            if backend.read(key)?.ok_or(err)? != bytes {
+                return Ok(Write::Different);
+            }
         }
         Err(err) => return Err(err),
     }
-    backend.sync_dir()
+    backend.sync_dir()?;
+    Ok(Write::Stored)
 }

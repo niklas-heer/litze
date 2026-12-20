@@ -50,7 +50,7 @@ fn stages(dir: &Path) -> Vec<String> {
     names
 }
 
-/// The production write protocol, as the store runs it.
+/// Install a standalone test record with no dependencies or competing writer.
 fn persist(disk: &mut Disk, key: &str, bytes: &[u8]) -> io::Result<()> {
     if let Some(existing) = disk.read(key)? {
         assert_eq!(existing, bytes);

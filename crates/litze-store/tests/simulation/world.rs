@@ -258,13 +258,14 @@ impl Sim {
         let world = &mut *guard;
         let number = world.ops();
         let label = format!("op {number} {} {what}", self.name);
+        let installing = what.starts_with("install(");
         world.calls.push(what);
         if world.down {
             world.log.push(format!("{label}: machine is down"));
             return Err(io::Error::other("simulated machine is down"));
         }
         let fault = match world.armed {
-            Some((at, fault)) if at == number => {
+            Some((at, fault)) if at == number && (fault != Fault::RaceEqual || installing) => {
                 world.armed = None;
                 world.fired = Some(fault);
                 Some(fault)
@@ -368,8 +369,9 @@ impl Backend for Sim {
                         synced: true,
                     });
                     let inode = world.inodes.len() - 1;
+                    // The peer synced the file and linked it, then died
+                    // before syncing the directory. Only the name is volatile.
                     world.visible.insert(key.to_owned(), inode);
-                    world.durable.insert(key.to_owned(), inode);
                 }
             }
             if world.visible.contains_key(key) {

@@ -59,7 +59,16 @@ and syncs the directory before reporting success. If a writer finds the
 name already installed, it compares the bytes and syncs the directory
 before acknowledging a match.
 
-An I/O error leaves the outcome uncertain. Retry with the same inputs.
+An I/O error leaves the outcome uncertain. Retry with the same inputs
+once the cause is resolved. A read may see a name before its writer
+syncs the directory. Reading the release or rebuilding the index cannot
+confirm that an interrupted write is durable. A successful retry can.
+
+If a retry encounters different bytes, Litze validates the stored record
+before reporting a conflict. An invalid record returns a validation error.
+Stop and inspect it. For a valid release with different evidence, Litze
+syncs the directory before reporting `ReleaseConflict`.
+
 Once writers have stopped, `rebuild()` scans the directory and validates
 all references, returning sorted IDs for the four record types. Missing
 dependencies, damaged records and unexpected names stop the scan. Keep
@@ -87,16 +96,25 @@ One test exits after the final directory sync but before the caller gets
 a reply. Another makes two writers try to install the same release at
 once, with matching and differing evidence.
 
+The [replay test](../crates/litze-store/tests/simulation/replay.rs) records
+the simulated calls and interrupts the same operation on a real disk in
+a child process. It compares call order, the restored files and evidence,
+the retry, both drafts and the rebuilt index.
+
 The [simulator](../crates/litze-store/tests/simulation.rs) separates
 visible names from durable ones and models file contents independently.
 Interruptions can drop unsynced names, leave partial private files or
-report errors after a write took effect. Two writers take turns. After
-each action or reboot, a separate model checks which results must exist,
-which may exist and which must be absent. The store must rebuild and
-read every surviving record.
+report errors after a write took effect. Two writers take turns. At an
+install, the simulator can also insert a competing writer’s matching file
+before that writer syncs the directory. It does not explore every possible
+ordering of concurrent operations.
+
+After each action or reboot, a separate model checks which records must
+exist, which may exist and which must be absent. The store must rebuild
+the index and read every surviving record.
 
 To replay a sequence, keep its seed, step count and code version. The
-test prints these and the event log on failure. To inspect a passing
+test prints the seed, step count and event log on failure. To inspect a passing
 run, enable the trace and disable output capture.
 
 ```sh
@@ -115,11 +133,12 @@ The 1,000-seed run passed on 20 December 2026. Two runs of seed 7
 produced identical traces. To check that the simulator detects lost
 writes, we removed one sync at a time in disposable copies. Without the
 file sync, a record came back malformed. Without the dependency sync, a
-revision survived without its base.
+revision survived without its base. Skipping the directory sync after
+losing a race to an identical write lost an acknowledged snapshot.
 
-The shortest failure took one action. With the last directory sync in
-`persist` removed, seed 14 with `LITZE_SIM_STEPS=1` wrote a snapshot,
-acknowledged it and lost it on reboot. Two replays produced the same
+The shortest failure took one action. We removed the last directory sync
+in `persist` and ran seed 14 with `LITZE_SIM_STEPS=1`. The store acknowledged
+a snapshot and lost it on reboot. Two replays produced the same
 trace. The same seed on the included code syncs the directory after
 removing the private name and recovers the snapshot.
 
@@ -152,8 +171,9 @@ validating all 201 records. It compares receipts, evidence and rebuilt IDs
 against the original inputs. Timings end when the API returns, before
 the caller drops the result.
 
-Three runs on 2026-12-20 used Rust 1.100.1 in release mode on an AMD Ryzen
-7 PRO 7840U, Linux 7.3.6 and Btrfs. The OS page cache stayed warm. The
+We measured [revision 3bd0846](https://github.com/niklas-heer/litze/commit/3bd0846980fca5177371b43900f5d4f40cd54a55)
+three times on 20 December 2026 with Rust 1.100.1 in release mode.
+The machine ran Linux 7.3.6 and Btrfs on an AMD Ryzen 7 PRO 7840U. The OS page cache stayed warm. The
 benchmark uses wall time with no CPU pinning. Each column gives the range
 of that statistic across runs, in milliseconds. Percentiles use nearest
 rank within each run.
