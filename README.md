@@ -1,93 +1,36 @@
 # <img src="site/mark.svg" alt="" width="34" height="34"> Litze
 
-**Find the edits that break a test together, before you merge.**
+**Try two agents’ changes together while the others keep working.**
 
-Litze is an experimental version control toolkit for developers and coding
-agents. Pick revisions from separate workspaces, run a test on the combination
-and keep editing while it runs. The result stays tied to the exact revisions
-you tested. Nobody has to switch branches or stash unfinished work.
+You’ve got three agents adding search to an app. One is building the API,
+one the panel, one the keyboard shortcuts. You want to run the panel
+against the API now. The shortcuts can wait. And the icon you want is
+already in another repository.
+
+Git worktrees give each agent a place to edit. You still have to figure
+out which drafts to bring together, how to try them and which versions
+you actually saw. Litze is an experimental version control toolkit for
+that part of the day.
+
+Litze lets you freeze a selection of edits without asking everyone for
+a commit. Try another combination while the first one stays available.
+An agent’s next edit stays in its own workspace.
 
 [Try the interactive demo](https://litze.nheer.io/#demo) ·
 [Documentation](https://litze.nheer.io/docs/) ·
 [Vision](docs/vision.md) · [Release readiness](docs/release.md)
 
-## Two green branches, one failing build
+## What happens when an agent keeps editing?
 
-Your CI dashboard gives the build API six seconds to respond. The HTTP
-client makes up to two attempts and waits two seconds per attempt.
-Two contributors change different files.
+You try the API and the panel together. While you’re looking at the
+result, the API agent changes the response format. You still want
+the first version for this review.
 
-```diff
-  // retry.rs
-- pub const ATTEMPTS: u32 = 2;
-+ pub const ATTEMPTS: u32 = 3;
+The [Rust library](src/lib.rs) keeps the version you picked. You can
+try the newer draft separately, compare the two and keep the one you
+want. The [vision](docs/vision.md) follows this workflow across projects.
 
-  // timeout.rs
-- Duration::from_secs(2)
-+ Duration::from_secs(3)
-```
-
-Each branch passes. Git can merge the files cleanly. But if the API stops
-responding, **the combined client waits nine seconds**. Which change
-should you take, and can you try a fix while both people keep working?
-
-With Git, Rust and Cargo installed, run the example.
-
-```sh
-git clone https://github.com/niklas-heer/litze.git
-cd litze
-cargo run --locked --example review
-```
-
-The [review example](examples/review.rs) compiles the client with
-`rustc --test` for each selection. A [test](examples/review/deadline.rs)
-simulates a silent API, so no request leaves your machine.
-
-```text
-Allow 3 attempts       PASS  gives up after 6 s
-Wait 3 s per attempt   PASS  gives up after 6 s
-Both changes           FAIL  gives up after 9 s, request deadline is 6 s
-Retry + capped wait    PASS  gives up after 6 s
-
-Accepted snapshot c02087230b0ffcb1, exactly as tested
-Still private: the retry agent's next draft (5 attempts)
-```
-
-The timeout author [caps each wait](examples/review/timeout_capped.rs)
-at the deadline divided by the number of attempts. The example tests that
-fix against the original three-attempt revision. The retry author’s new five-attempt draft stays
-private. Accepting the result gives you the tree that passed.
-
-## Find the failing pair automatically
-
-Add a third change that edits the docs. Now there are eight ways to select
-changes, including the unchanged base. Ask Litze to test all eight.
-
-```sh
-cargo build --locked
-target/debug/litze example | target/debug/litze diagnose --budget 8 --json
-```
-
-The CLI uses a built-in deadline check on two configuration files.
-Look for these fields in `diagnosis`.
-
-```json
-{
-  "complete": true,
-  "minimal_failing": [["agent-a", "agent-b"]],
-  "largest_passing": [["agent-a", "agent-docs"], ["agent-b", "agent-docs"]]
-}
-```
-
-You can take the docs and the extra attempt now. Ask the timeout author
-for a revision. With a smaller budget, Litze reports which combinations
-it hasn’t tested. Unknown results never count as passes.
-
-[Check two actual Git branches](docs/cli.md#review-two-git-branches-without-switching)
-without changing your working tree. Git supplies the file contents.
-The `litze` command reads JSON and writes JSON. It never creates a commit.
-
-## How it works
+## How the Rust library works
 
 1. **Fork a snapshot.** Each contributor starts with the same paths and
    file contents. A private workspace records their edits.
@@ -104,6 +47,10 @@ The `litze` command reads JSON and writes JSON. It never creates a commit.
 In German, a *Litze* (LIT-suh) is a flexible wire made of fine strands.
 You can follow each strand through the braid. Litze keeps each contributor’s
 revision identifiable even when you test several together.
+
+The [runnable Rust example](examples/review.rs) tests two revisions
+while a newer edit stays private. The [JSON interface](docs/cli.md)
+can also [isolate edits that fail together](docs/cli.md#diagnose).
 
 ## What you can use today
 

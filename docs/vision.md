@@ -1,13 +1,45 @@
 # Version control for work in progress
 
-You’re editing an HTTP client. A teammate has just changed how it retries
-requests. A coding agent is trying a longer timeout. You want to know
-whether your client still meets its deadline with both changes.
+You give three agents a project search feature. One builds the search
+API. One builds the panel. One adds keyboard shortcuts. Half an hour
+later, you want to open the panel against the real API. The shortcuts
+are half done. The icon you want already exists in another repository.
 
-A clean merge tells you the edits fit together as text. A passing test
-on each branch tells you how each behaves on its own. Neither answers
-your question. You need to run the test on the combination, then keep
-a record of exactly which versions you tried.
+Which two directories have the versions you want? Can you try them
+together without asking either agent to stop? When you like the result,
+can you bring back exactly what you saw, even if an agent has moved on?
+
+These are the questions we’re building Litze to answer.
+
+## Where the coordination work goes
+
+Git worktrees give each agent a checkout. That solves a real problem.
+Two agents can edit the same file without overwriting each other.
+
+You still coordinate the handoffs. You need to know which worktree
+contains the panel, which version of the API it expects and whether the
+agent has committed that version. A local merge can use commits directly.
+Across machines you might also push a branch, fetch it and check which
+commit the other person actually tried.
+
+Now the API agent starts changing the response format. You want to keep
+the panel you just saw running while you try that new format beside it.
+Your first experiment needs a stable name and stable contents, even if
+you never put it in the project history.
+
+## What should be easy
+
+- **See who changed what.** Show the files each agent touched and where
+  two agents overlap. Let me look at one change without adopting it.
+- **Try a combination.** Pick the API and panel. Give me a directory
+  I can open in my editor or run with the project’s usual tools.
+- **Reuse work across projects.** Bring the icon into this experiment.
+  Remember where it came from and which version I saw.
+- **Keep the result.** Show the exact changes before I take them.
+  Leave my other edits and the agents’ newer drafts alone.
+
+Git can keep the history the team agrees to share. Most of the
+combinations we try on the way there are useful for a few minutes.
 
 ## What Litze does today
 
@@ -105,7 +137,20 @@ Before publishing, check that the destination and policy still match.
 If another change landed during the test, show what needs to run again.
 Deploy the tested artifact with separate authorization for the target.
 
-## How we’d test the design
+## Would this save time?
+
+Give two groups the same task with ten active agents. Ask them to
+try two agents’ drafts with a file from a second repository. Let one
+agent revise its draft during review. Can the reviewer still recover
+the exact version they tried and keep the newer one private?
+
+Compare Litze with the team’s usual worktree workflow. Count the
+handoffs, temporary commits and times someone has to stop editing.
+Measure time to the first usable preview and to an accepted change.
+Record mistakes such as taking the wrong revision. We haven’t run
+this study yet.
+
+## How we test the underlying operations
 
 Give the simulator control over storage, time, network delivery and worker
 exits. Save the seed and event sequence so a failed run can be replayed.
@@ -127,8 +172,3 @@ keeps older revisions that another workspace still holds. The [scale experiments
 measure the core engine and local builds. All [20 experiments](distributed-scorecard.md)
 ran on one machine. We also [exchanged revisions](scale-io.md#synchronization)
 between a Mac and a Linux laptop.
-
-The bigger question is how much attention this saves. Give teams the same
-failure with ten concurrent changes. Measure the time to identify the
-interaction and pick a safe combination. Count manual steps, compute time
-and missed failures too. A faster merge alone won’t answer that question.
