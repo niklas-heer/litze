@@ -141,8 +141,9 @@ between requests.
   Free space reflects the filesystem holding the private state. A shared
   cache on another disk can run out of space independently.
 - Full manifests, in-memory private edits and whole-file reads make this
-  a tool for small projects. A checkout of a large repository,
-  concurrent remote load and WAN latency remain unmeasured.
+  a tool for small projects. We [measured two mounts](scale-io.md#linux-mounts)
+  on 100,000 paths with 1,000 distinct blobs. Concurrent remote load and
+  wide-area latency remain unmeasured.
 
 ## How we tested it
 
@@ -178,7 +179,7 @@ expected misses and composed checkpoints with the full copies. A run of
 We also tried an isolated OpenSSH session on one Linux machine. Pinning
 fetched the manifest alone. A read over the mount fetched just the requested
 file. A private edit survived unmount and a corrupt remote blob produced
-an error. We have yet to test across physical machines.
+an error. We have yet to test the mount with an origin on another machine.
 
 ## Local performance
 

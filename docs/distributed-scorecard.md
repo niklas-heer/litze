@@ -2,8 +2,9 @@
 
 **100/100 on 20 December 2026.** All 20 experiments pass on one machine.
 The [scale measurements](scale.md) cover the in-memory engine and a
-local Cargo build. Storage, mounts, sync and remote workers remain
-untested at those sizes.
+local Cargo build. A [follow-up](scale-io.md) measures storage, Linux
+mounts and synchronization on a separate 100,000-path tree. It adds
+no points to the score.
 
 Two agents can mount the same snapshot on Linux, share downloaded files
 and keep separate edits. After reconnecting, they can exchange saved
@@ -140,5 +141,6 @@ stops both peers before they transfer even unrelated drafts. The
 position and measurements for small stores.
 
 The [local recovery tests](storage.md) stop processes. Only the simulator
-discards unsynced state. We have yet to test independent machines,
-hostile code or large histories.
+discards unsynced state. The [two-machine experiment](scale-io.md#synchronization)
+exchanged a snapshot and two revisions. We have yet to test hostile code
+or large histories.

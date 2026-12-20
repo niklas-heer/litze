@@ -3,8 +3,8 @@
 All three workloads met their [published targets](https://github.com/niklas-heer/litze/blob/298cd4e/docs/scale.md)
 in all nine runs on 20 December 2026. They earn 15 points on the
 [distributed scorecard](distributed-scorecard.md) for the in-memory
-engine and local Cargo diagnosis. We have no measurements at these
-sizes for storage, mounts, synchronization or remote workers.
+engine and local Cargo diagnosis. A [separate experiment](scale-io.md)
+measures disk storage, Linux mounts and synchronization at 100,000 paths.
 
 ## Results
 

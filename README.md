@@ -195,7 +195,7 @@ shared components and future checks. The [distributed scorecard](docs/distribute
 records 20 experiments on one machine. The [scale measurements](docs/scale.md)
 cover a million-file tree, 100 active workspaces and diagnosis with Cargo.
 The [100,000-file experiments](docs/scale-io.md) exercise disk storage,
-Linux mounts and synchronization between trusted peers.
+Linux mounts and synchronization between a Mac and a Linux laptop.
 
 ## Development
 

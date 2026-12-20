@@ -149,6 +149,10 @@ exits. They cannot establish how a particular drive behaves on power loss.
 
 ## How long does recovery take?
 
+The figures below cover a 1,000-file snapshot with 100 releases.
+See [storage and recovery at 100,000 paths](scale-io.md#storage-and-recovery)
+for a larger base with five releases.
+
 Use `mise run storage-cost` for one run. For repeat measurements, build
 once and run the [benchmark](../crates/litze-store/examples/storage_cost.rs)
 separately. Pass a directory on the filesystem of interest. The default is

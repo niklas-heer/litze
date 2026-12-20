@@ -104,7 +104,8 @@ directory and a real one. The [sync tests](sync.md) reconnect offline
 writers and restart a server on one machine. [Draft collection](collection.md)
 keeps older revisions that another workspace still holds. The [scale experiments](scale.md)
 measure the core engine and local builds. All [20 experiments](distributed-scorecard.md)
-ran on one machine.
+ran on one machine. We also [exchanged revisions](scale-io.md#synchronization)
+between a Mac and a Linux laptop.
 
 The bigger question is how much attention this saves. Give teams the same
 failure with ten concurrent changes. Measure the time to identify the

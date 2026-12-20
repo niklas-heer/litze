@@ -105,7 +105,10 @@ in-memory stores. The full run cut the example stream at all 1,503 upload
 and 1,524 download positions. Every receiver held only complete records
 and every retry recovered the missing ones. A separate local OpenSSH
 smoke test copied five records byte for byte and transferred none on retry.
-We have yet to test two physical machines or a wide-area connection.
+In a [separate measurement](scale-io.md#synchronization), a Mac sent a
+100,000-file snapshot to a Linux laptop over SSH. The two machines
+then exchanged one revision each. Retrying transferred no records.
+We have yet to measure a wide-area connection.
 
 ## What a small exchange costs
 
