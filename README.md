@@ -194,6 +194,8 @@ cover in-memory work. The [design proposal](docs/vision.md) describes
 shared components and future checks. The [distributed scorecard](docs/distributed-scorecard.md)
 records 20 experiments on one machine. The [scale measurements](docs/scale.md)
 cover a million-file tree, 100 active workspaces and diagnosis with Cargo.
+The [100,000-file experiments](docs/scale-io.md) exercise disk storage,
+Linux mounts and synchronization between trusted peers.
 
 ## Development
 
@@ -218,7 +220,8 @@ With [mise](https://mise.jdx.dev/), run `mise install` and `mise run check`
 for those same steps. Run `mise run ci` with a container engine for the
 Linux Dagger job. Use `mise run score` on Linux to measure composition
 and retained memory. Run `mise run scale` on Linux to repeat the three
-scale experiments. Run `mise run verification-cost` to time diagnosis
+scale experiments. Use `mise run scale-io` for storage, mounts and
+local sync. Run `mise run verification-cost` to time diagnosis
 and the steps from private edits to an accepted snapshot. Use
 `mise run storage-cost` to measure local writes and recovery, and
 `mise run gc-cost` to measure draft collection. Run

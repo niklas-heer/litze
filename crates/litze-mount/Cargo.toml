@@ -20,3 +20,7 @@ libc = "0.2"
 
 [lints]
 workspace = true
+
+[[example]]
+name = "scale_mount"
+test = true

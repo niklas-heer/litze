@@ -50,6 +50,34 @@ done
 exit "$result"
 """
 
+[tasks.scale-io]
+description = "Measure storage, Linux mounts and local synchronization on 100,000 files"
+run = """
+set -eu
+out="${CARGO_TARGET_DIR:-target}"
+cargo build --locked --release --target-dir "$out" -p litze-mount --bin litze-mount
+cargo build --locked --release --target-dir "$out" -p litze-store -p litze-mount -p litze-sync --example scale_store --example scale_mount --example scale_sync
+for workload in store mount sync; do
+  for run in 1 2 3; do
+    echo "$workload run $run" >&2
+    "$out/release/examples/scale_$workload"
+  done
+done
+"""
+
+[tasks.scale-peer]
+description = "Measure synchronization with a trusted SSH peer on 100,000 files"
+run = """
+set -eu
+: "${LITZE_PEER:?Set LITZE_PEER to a trusted SSH alias}"
+out="${CARGO_TARGET_DIR:-target}"
+cargo build --locked --release --target-dir "$out" -p litze-sync --example scale_sync
+for run in 1 2 3; do
+  echo "SSH run $run" >&2
+  "$out/release/examples/scale_sync" ssh "$LITZE_PEER"
+done
+"""
+
 [tasks.verification-cost]
 description = "Time diagnosis, freezing, checking and accepting a candidate"
 run = "cargo run --locked --release --example verification_cost"

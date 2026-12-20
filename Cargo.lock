@@ -185,6 +185,7 @@ version = "0.1.0"
 dependencies = [
  "litze",
  "litze-store",
+ "serde_json",
 ]
 
 [[package]]
