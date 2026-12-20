@@ -15,7 +15,6 @@ The files merge cleanly. The client can now wait nine seconds.
 Litze starts with that problem. The first prototype runs in memory and needs
 no Git installation.
 
-
 ## Try it
 
 [Combine the two edits in your browser](https://litze.nheer.io/#demo) or run the
@@ -48,6 +47,9 @@ Workspaces share memory inside one process and provide no security isolation.
 Imagine asking three agents to work on one service. If their changes fail
 together, you want to know which pair broke it and which work can still ship.
 Today you can try each combination yourself. Automating that search is next.
+
+[Read the design proposal](docs/vision.md) for shared components, on-demand
+files and running the same checks locally or on a remote worker.
 
 The [scorecard](docs/scorecard.md) records the gaps and the
 [measurements](docs/performance.md) cover clean composition and memory use.
