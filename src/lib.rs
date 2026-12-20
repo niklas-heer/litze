@@ -8,10 +8,16 @@
 //! - [`Workspace::change`] freezes those edits into an immutable [`Change`].
 //! - [`compose`] combines several changes made against the same base into a
 //!   temporary [`Candidate`]. It never picks a winner: when two changes
-//!   disagree about a path, it returns every [`Conflict`] in a deterministic
-//!   order instead.
+//!   disagree about a file, it returns every [`Conflict`] in a deterministic
+//!   order instead. [`compose_with`] applies explicit, reusable
+//!   [`Resolution`]s.
 //! - [`verify`] runs caller-defined [`Check`]s against any [`View`], so a
 //!   change can pass alone and the combined candidate can still be rejected.
+//!
+//! Every file has a [`FileId`] that survives [`Workspace::rename`], so a
+//! content edit follows a file that another change moved. Snapshots,
+//! revisions, candidates, conflicts and decisions have stable 256-bit
+//! identities derived from a versioned canonical encoding (see [`id`]).
 //!
 //! ```
 //! use litze::{compose, verify, Check, Snapshot, View};
@@ -39,17 +45,29 @@
 //! assert!(!verify(&candidate, &[&check]).passed());
 //! ```
 
+pub mod diagnosis;
+pub mod id;
+mod merge;
+pub mod record;
+
 use std::collections::BTreeMap;
-use std::collections::btree_map::Entry;
 use std::fmt;
 use std::sync::Arc;
+
+pub use id::{
+    BlobId, CandidateId, ChangeId, ConflictId, DecisionId, EvidenceId, FileId, RevisionId, TreeId,
+};
+pub use record::{Content, RecordError, ResolutionRecord, RevisionRecord, SnapshotRecord};
+
+use id::{Encoder, context, tag};
 
 /// Immutable file content, shared between snapshots, workspaces and candidates.
 pub type Blob = Arc<[u8]>;
 
-/// Content-derived identity of a [`Snapshot`].
+/// Compact content fingerprint of a [`Snapshot`], for display.
 ///
-/// A compact display fingerprint. Composition also checks the actual base.
+/// It covers paths and bytes only, so equal files give equal fingerprints
+/// whatever their history. Use [`Snapshot::tree_id`] for the full identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SnapshotId(u64);
 
@@ -82,45 +100,110 @@ pub trait View {
     fn paths(&self) -> Vec<&str>;
 }
 
+/// One file inside a snapshot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Stored {
+    file: FileId,
+    blob_id: BlobId,
+    blob: Blob,
+}
+
 /// An immutable set of files. Cloning shares the underlying data.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct Snapshot {
     id: SnapshotId,
-    files: Arc<BTreeMap<Arc<str>, Blob>>,
+    tree: TreeId,
+    files: Arc<BTreeMap<Arc<str>, Stored>>,
 }
+
+impl PartialEq for Snapshot {
+    fn eq(&self, other: &Self) -> bool {
+        self.tree == other.tree
+    }
+}
+
+impl Eq for Snapshot {}
 
 impl Snapshot {
     /// Builds a snapshot from `(path, content)` pairs. A later duplicate path
-    /// replaces an earlier one.
+    /// replaces an earlier one. Each file's identity derives from its path,
+    /// so rebuilding the same files yields the same identities.
     pub fn new<I, P, B>(files: I) -> Self
     where
         I: IntoIterator<Item = (P, B)>,
         P: AsRef<str>,
         B: AsRef<[u8]>,
     {
-        let files: BTreeMap<Arc<str>, Blob> = files
+        let files: BTreeMap<Arc<str>, Stored> = files
             .into_iter()
-            .map(|(path, content)| (Arc::from(path.as_ref()), Blob::from(content.as_ref())))
+            .map(|(path, content)| {
+                let path = path.as_ref();
+                let content = content.as_ref();
+                (
+                    Arc::from(path),
+                    Stored {
+                        file: FileId::root(path),
+                        blob_id: BlobId::of(content),
+                        blob: Blob::from(content),
+                    },
+                )
+            })
             .collect();
-        Self::from_map(files)
+        Self::from_stored(files)
     }
 
-    fn from_map(files: BTreeMap<Arc<str>, Blob>) -> Self {
-        let mut hash = Fnv::new();
-        for (path, content) in &files {
-            hash.field(path.as_bytes());
-            hash.field(content);
+    fn from_stored(files: BTreeMap<Arc<str>, Stored>) -> Self {
+        let mut content = Encoder::new(context::CONTENT);
+        let mut tree = Encoder::new(context::TREE);
+        content.count(tag::COUNT, files.len());
+        tree.count(tag::COUNT, files.len());
+        for (path, stored) in &files {
+            content
+                .str(tag::PATH, path)
+                .bytes(tag::BLOB, stored.blob_id.as_bytes());
+            tree.str(tag::PATH, path)
+                .bytes(tag::FILE, stored.file.as_bytes())
+                .bytes(tag::BLOB, stored.blob_id.as_bytes());
         }
+        let fingerprint = content.digest();
+        let mut first = [0_u8; 8];
+        first.copy_from_slice(fingerprint.get(..8).unwrap_or(&[0; 8]));
         Self {
-            id: SnapshotId(hash.finish()),
+            id: SnapshotId(u64::from_le_bytes(first)),
+            tree: TreeId::from_bytes(tree.digest()),
             files: Arc::new(files),
         }
     }
 
-    /// This snapshot's content-derived identity.
+    /// This snapshot's content fingerprint (paths and bytes only).
     #[must_use]
     pub const fn id(&self) -> SnapshotId {
         self.id
+    }
+
+    /// This snapshot's full identity: paths, file identities and content.
+    #[must_use]
+    pub const fn tree_id(&self) -> TreeId {
+        self.tree
+    }
+
+    /// The identity of the file at `path`.
+    #[must_use]
+    pub fn file_id(&self, path: &str) -> Option<FileId> {
+        self.files.get(path).map(|stored| stored.file)
+    }
+
+    /// The content identity of the file at `path`.
+    #[must_use]
+    pub fn blob_id(&self, path: &str) -> Option<BlobId> {
+        self.files.get(path).map(|stored| stored.blob_id)
+    }
+
+    /// Every path with its file identity, sorted by path.
+    pub fn files(&self) -> impl Iterator<Item = (&str, FileId)> {
+        self.files
+            .iter()
+            .map(|(path, stored)| (path.as_ref(), stored.file))
     }
 
     /// Number of files.
@@ -143,6 +226,8 @@ impl Snapshot {
             name: Arc::from(name.into()),
             base: self.clone(),
             edits: BTreeMap::new(),
+            moves: BTreeMap::new(),
+            moved_in: BTreeMap::new(),
         }
     }
 
@@ -152,14 +237,18 @@ impl Snapshot {
         Arc::ptr_eq(&self.files, &other.files)
     }
 
-    fn blob(&self, path: &str) -> Option<&Blob> {
+    fn stored(&self, path: &str) -> Option<&Stored> {
         self.files.get(path)
+    }
+
+    fn has(&self, path: &str) -> bool {
+        self.files.contains_key(path)
     }
 }
 
 impl View for Snapshot {
     fn read(&self, path: &str) -> Option<&[u8]> {
-        self.files.get(path).map(AsRef::as_ref)
+        self.files.get(path).map(|stored| stored.blob.as_ref())
     }
 
     fn paths(&self) -> Vec<&str> {
@@ -171,6 +260,7 @@ impl fmt::Debug for Snapshot {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Snapshot")
             .field("id", &self.id)
+            .field("tree", &self.tree)
             .field("files", &self.files.len())
             .finish()
     }
@@ -201,12 +291,18 @@ pub enum WorkspaceError {
         /// The requested path.
         path: String,
     },
+    /// The rename target already exists in the workspace view.
+    Exists {
+        /// The requested target.
+        path: String,
+    },
 }
 
 impl fmt::Display for WorkspaceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Missing { path } => write!(f, "cannot delete {path}: it does not exist"),
+            Self::Exists { path } => write!(f, "cannot rename onto {path}: it already exists"),
         }
     }
 }
@@ -219,6 +315,10 @@ pub struct Workspace {
     name: Arc<str>,
     base: Snapshot,
     edits: BTreeMap<Arc<str>, Edit>,
+    /// Base path of a renamed base file → its current path.
+    moves: BTreeMap<Arc<str>, Arc<str>>,
+    /// Current path of a renamed base file → its base path.
+    moved_in: BTreeMap<Arc<str>, Arc<str>>,
 }
 
 impl Workspace {
@@ -234,11 +334,36 @@ impl Workspace {
         &self.base
     }
 
+    /// Whether the base file at `path` still lives at `path`.
+    fn at_home(&self, path: &str) -> bool {
+        self.base.has(path) && !self.moves.contains_key(path) && !self.moved_in.contains_key(path)
+    }
+
+    /// Drops a write that restores a home file's base content.
+    fn normalize(&mut self, path: &str) {
+        if self.at_home(path)
+            && matches!(self.edits.get(path), Some(Edit::Write(blob)) if self.base.read(path) == Some(blob.as_ref()))
+        {
+            self.edits.remove(path);
+        }
+    }
+
+    fn current_blob(&self, path: &str) -> Option<Blob> {
+        match self.edits.get(path) {
+            Some(Edit::Write(blob)) => Some(Arc::clone(blob)),
+            Some(Edit::Delete) => None,
+            None => self
+                .base
+                .stored(path)
+                .map(|stored| Arc::clone(&stored.blob)),
+        }
+    }
+
     /// Writes `content` to `path`. Writing the base content back drops the edit.
     pub fn write(&mut self, path: impl AsRef<str>, content: impl AsRef<[u8]>) {
         let path = path.as_ref();
         let content = content.as_ref();
-        if self.base.read(path) == Some(content) {
+        if self.at_home(path) && self.base.read(path) == Some(content) {
             self.edits.remove(path);
         } else {
             self.edits
@@ -246,7 +371,7 @@ impl Workspace {
         }
     }
 
-    /// Deletes `path`.
+    /// Deletes `path`. Deleting a renamed file deletes that file.
     ///
     /// # Errors
     ///
@@ -259,7 +384,11 @@ impl Workspace {
                 path: path.to_string(),
             });
         }
-        if self.base.blob(path).is_some() {
+        if let Some(source) = self.moved_in.remove(path) {
+            self.moves.remove(&source);
+            self.normalize(&source);
+        }
+        if self.base.has(path) {
             self.edits.insert(Arc::from(path), Edit::Delete);
         } else {
             self.edits.remove(path);
@@ -267,24 +396,158 @@ impl Workspace {
         Ok(())
     }
 
-    /// Discards any private edit to `path`, restoring the base view.
-    pub fn revert(&mut self, path: impl AsRef<str>) {
-        self.edits.remove(path.as_ref());
+    /// Moves the file at `from` to `to`, keeping its identity. A content edit
+    /// another change makes to the same file follows it during composition.
+    /// Renaming a file back to its base path restores it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorkspaceError::Missing`] when `from` does not exist and
+    /// [`WorkspaceError::Exists`] when `to` already exists.
+    pub fn rename(&mut self, from: &str, to: &str) -> Result<(), WorkspaceError> {
+        let Some(blob) = self.current_blob(from) else {
+            return Err(WorkspaceError::Missing {
+                path: from.to_string(),
+            });
+        };
+        if from == to {
+            return Ok(());
+        }
+        if self.read(to).is_some() {
+            return Err(WorkspaceError::Exists {
+                path: to.to_string(),
+            });
+        }
+        let origin = if let Some(source) = self.moved_in.remove(from) {
+            self.moves.remove(&source);
+            Some(source)
+        } else if self.at_home(from) {
+            Some(Arc::from(from))
+        } else {
+            None
+        };
+        if self.base.has(from) {
+            self.edits.insert(Arc::from(from), Edit::Delete);
+        } else {
+            self.edits.remove(from);
+        }
+        let target: Arc<str> = Arc::from(to);
+        match origin {
+            Some(source) if *source == *to => {
+                self.edits.insert(target, Edit::Write(blob));
+                self.normalize(to);
+            }
+            Some(source) => {
+                self.moves.insert(Arc::clone(&source), Arc::clone(&target));
+                self.moved_in.insert(Arc::clone(&target), source);
+                self.edits.insert(target, Edit::Write(blob));
+            }
+            None => {
+                self.edits.insert(target, Edit::Write(blob));
+            }
+        }
+        Ok(())
     }
 
-    /// The private edits, sorted by path.
+    /// Discards any private edit to `path`, restoring the base view. A
+    /// rename that involves `path` is undone.
+    pub fn revert(&mut self, path: impl AsRef<str>) {
+        let path = path.as_ref();
+        if let Some(target) = self.moves.remove(path) {
+            self.moved_in.remove(&target);
+            if self.base.has(&target) {
+                self.edits.insert(target, Edit::Delete);
+            } else {
+                self.edits.remove(&target);
+            }
+        }
+        if let Some(source) = self.moved_in.remove(path) {
+            self.moves.remove(&source);
+            if matches!(self.edits.get(&source), Some(Edit::Delete)) {
+                self.edits.remove(&source);
+            } else {
+                self.normalize(&source);
+            }
+        }
+        self.edits.remove(path);
+    }
+
+    /// The private edits, sorted by path. A rename appears as a delete of
+    /// the old path and a write of the new one; see [`Workspace::renames`].
     pub fn edits(&self) -> impl Iterator<Item = (&str, &Edit)> {
         self.edits.iter().map(|(path, edit)| (path.as_ref(), edit))
+    }
+
+    /// Renamed base files as `(base path, current path)`, sorted by base path.
+    pub fn renames(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.moves
+            .iter()
+            .map(|(from, to)| (from.as_ref(), to.as_ref()))
+    }
+
+    /// Identity-level edits, sorted by file identity.
+    fn ops(&self) -> Vec<FileOp> {
+        let tree = self.base.tree;
+        let mut ops = Vec::with_capacity(self.edits.len());
+        for (source, target) in &self.moves {
+            let (Some(stored), Some(Edit::Write(blob))) =
+                (self.base.stored(source), self.edits.get(target))
+            else {
+                continue;
+            };
+            ops.push(FileOp {
+                file: stored.file,
+                from: Some(Arc::clone(source)),
+                to: Some(Arc::clone(target)),
+                content: (blob != &stored.blob).then(|| (Arc::clone(blob), BlobId::of(blob))),
+            });
+        }
+        for (path, edit) in &self.edits {
+            if self.moved_in.contains_key(path) {
+                if let Some(stored) = self
+                    .base
+                    .stored(path)
+                    .filter(|_| !self.moves.contains_key(path))
+                {
+                    ops.push(FileOp::deleted(stored.file, path));
+                }
+                continue;
+            }
+            match (self.base.stored(path), self.moves.contains_key(path), edit) {
+                (Some(stored), false, Edit::Delete) => ops.push(FileOp::deleted(stored.file, path)),
+                (Some(stored), false, Edit::Write(blob)) => {
+                    if blob != &stored.blob {
+                        ops.push(FileOp {
+                            file: stored.file,
+                            from: Some(Arc::clone(path)),
+                            to: Some(Arc::clone(path)),
+                            content: Some((Arc::clone(blob), BlobId::of(blob))),
+                        });
+                    }
+                }
+                (_, _, Edit::Write(blob)) => ops.push(FileOp {
+                    file: FileId::created(tree, path),
+                    from: None,
+                    to: Some(Arc::clone(path)),
+                    content: Some((Arc::clone(blob), BlobId::of(blob))),
+                }),
+                (_, _, Edit::Delete) => {}
+            }
+        }
+        ops.sort_unstable_by_key(|op| op.file);
+        ops
     }
 
     /// Freezes the current edits into an immutable change.
     #[must_use]
     pub fn change(&self) -> Change {
-        Change {
-            name: Arc::clone(&self.name),
-            base: self.base.clone(),
-            edits: Arc::new(self.edits.clone()),
-        }
+        Change::build(
+            Arc::clone(&self.name),
+            self.base.clone(),
+            self.edits.clone(),
+            self.moves.clone(),
+            self.ops(),
+        )
     }
 }
 
@@ -298,15 +561,98 @@ impl View for Workspace {
     }
 }
 
+/// What one change does to one file identity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FileOp {
+    file: FileId,
+    /// Base path, or `None` for a file the change created.
+    from: Option<Arc<str>>,
+    /// Final path, or `None` when the change deleted the file.
+    to: Option<Arc<str>>,
+    /// New content, or `None` when the content is unchanged.
+    content: Option<(Blob, BlobId)>,
+}
+
+impl FileOp {
+    fn deleted(file: FileId, path: &Arc<str>) -> Self {
+        Self {
+            file,
+            from: Some(Arc::clone(path)),
+            to: None,
+            content: None,
+        }
+    }
+}
+
+impl ChangeId {
+    fn derive(base: TreeId, name: &str) -> Self {
+        Self::from_bytes(
+            Encoder::new(context::CHANGE)
+                .bytes(tag::TREE, base.as_bytes())
+                .str(tag::NAME, name)
+                .digest(),
+        )
+    }
+}
+
+impl RevisionId {
+    fn derive(change: ChangeId, ops: &[FileOp]) -> Self {
+        let mut encoder = Encoder::new(context::REVISION);
+        encoder
+            .bytes(tag::CHANGE, change.as_bytes())
+            .count(tag::COUNT, ops.len());
+        for op in ops {
+            encoder.bytes(tag::FILE, op.file.as_bytes());
+            match &op.from {
+                Some(path) => encoder.str(tag::FROM, path),
+                None => encoder.bytes(tag::NONE, &[]),
+            };
+            match &op.to {
+                Some(path) => encoder.str(tag::TO, path),
+                None => encoder.bytes(tag::DELETED, &[]),
+            };
+            match &op.content {
+                Some((_, blob)) => encoder.bytes(tag::BLOB, blob.as_bytes()),
+                None => encoder.bytes(tag::UNCHANGED, &[]),
+            };
+        }
+        Self::from_bytes(encoder.digest())
+    }
+}
+
 /// An immutable set of edits, named after its workspace, made against one base.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {
     name: Arc<str>,
     base: Snapshot,
     edits: Arc<BTreeMap<Arc<str>, Edit>>,
+    moves: Arc<BTreeMap<Arc<str>, Arc<str>>>,
+    ops: Arc<[FileOp]>,
+    goal: ChangeId,
+    revision: RevisionId,
 }
 
 impl Change {
+    fn build(
+        name: Arc<str>,
+        base: Snapshot,
+        edits: BTreeMap<Arc<str>, Edit>,
+        moves: BTreeMap<Arc<str>, Arc<str>>,
+        ops: Vec<FileOp>,
+    ) -> Self {
+        let goal = ChangeId::derive(base.tree, &name);
+        let revision = RevisionId::derive(goal, &ops);
+        Self {
+            name,
+            base,
+            edits: Arc::new(edits),
+            moves: Arc::new(moves),
+            ops: ops.into(),
+            goal,
+            revision,
+        }
+    }
+
     /// The workspace name this change came from.
     #[must_use]
     pub fn name(&self) -> &str {
@@ -319,9 +665,35 @@ impl Change {
         self.base.id
     }
 
+    /// The full identity of the snapshot this change was made against.
+    #[must_use]
+    pub const fn base_tree(&self) -> TreeId {
+        self.base.tree
+    }
+
+    /// The identity of this change's goal: base tree plus workspace name.
+    #[must_use]
+    pub const fn change_id(&self) -> ChangeId {
+        self.goal
+    }
+
+    /// The identity of this exact revision: goal plus every file-level edit,
+    /// including renames. Stable across processes and reconstruction.
+    #[must_use]
+    pub const fn revision_id(&self) -> RevisionId {
+        self.revision
+    }
+
     /// The edits, sorted by path.
     pub fn edits(&self) -> impl Iterator<Item = (&str, &Edit)> {
         self.edits.iter().map(|(path, edit)| (path.as_ref(), edit))
+    }
+
+    /// Renamed base files as `(base path, new path)`, sorted by base path.
+    pub fn renames(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.moves
+            .iter()
+            .map(|(from, to)| (from.as_ref(), to.as_ref()))
     }
 
     /// Whether the change edits nothing.
@@ -331,15 +703,34 @@ impl Change {
     }
 }
 
-/// How two or more changes disagree about one path.
+/// How two or more changes disagree about one file or path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ConflictKind {
-    /// The path exists in the base and changes wrote different content.
+    /// The file exists in the base and changes wrote different content.
     EditEdit,
     /// The path is missing from the base and changes created different content.
     AddAdd,
-    /// At least one change deleted the path and another wrote it.
+    /// At least one change deleted the file and another wrote it.
     DeleteEdit,
+    /// Changes moved the same file to different paths.
+    RenameRename,
+    /// At least one change deleted the file and another only moved it.
+    DeleteRename,
+    /// Different files would end up at the same path.
+    Collision,
+}
+
+impl ConflictKind {
+    const fn code(self) -> u8 {
+        match self {
+            Self::EditEdit => 1,
+            Self::AddAdd => 2,
+            Self::DeleteEdit => 3,
+            Self::RenameRename => 4,
+            Self::DeleteRename => 5,
+            Self::Collision => 6,
+        }
+    }
 }
 
 impl fmt::Display for ConflictKind {
@@ -348,24 +739,112 @@ impl fmt::Display for ConflictKind {
             Self::EditEdit => "edit/edit",
             Self::AddAdd => "add/add",
             Self::DeleteEdit => "delete/edit",
+            Self::RenameRename => "rename/rename",
+            Self::DeleteRename => "delete/rename",
+            Self::Collision => "path collision",
         })
     }
 }
 
-/// One path on which the selected changes disagree.
+/// One file or path on which the selected changes disagree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Conflict {
-    /// The contested path.
+    /// The contested path: the file's base path, or the path that several
+    /// files would occupy for a [`ConflictKind::Collision`].
     pub path: String,
     /// The kind of disagreement.
     pub kind: ConflictKind,
-    /// Every change touching the path with its edit, sorted by name.
+    /// Every change touching the file with its resulting content, sorted by
+    /// name. A side that only renamed shows the unchanged content.
     pub sides: Vec<(String, Edit)>,
+    id: ConflictId,
+    base: TreeId,
+    file: Option<FileId>,
+    moves: Vec<(String, String)>,
+    revisions: Vec<RevisionId>,
+    occupants: Vec<Option<FileId>>,
+}
+
+impl Conflict {
+    /// This conflict's identity: base, kind, contested file or path and
+    /// every participating revision.
+    #[must_use]
+    pub const fn id(&self) -> ConflictId {
+        self.id
+    }
+
+    /// The contested file, or `None` for a path collision.
+    #[must_use]
+    pub const fn file(&self) -> Option<FileId> {
+        self.file
+    }
+
+    /// Sides that moved the file, as `(change name, new path)`.
+    #[must_use]
+    pub fn moves(&self) -> &[(String, String)] {
+        &self.moves
+    }
+
+    /// The revision behind each side, in side order.
+    #[must_use]
+    pub fn revisions(&self) -> &[RevisionId] {
+        &self.revisions
+    }
+
+    /// The file each side places at the path, in side order. Only set for
+    /// a [`ConflictKind::Collision`].
+    #[must_use]
+    pub fn occupants(&self) -> &[Option<FileId>] {
+        &self.occupants
+    }
+
+    /// Records the decision to take side `name`'s version.
+    ///
+    /// For a file conflict the chosen side's version wins every disputed
+    /// aspect (deletion, path, content); undisputed edits from other sides
+    /// still apply. For a collision the chosen side's file takes the path: a
+    /// losing new file is not added, a losing moved file stays at its base
+    /// path and a losing file already at its base path is deleted.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ResolveError`] when no side or more than one side has that
+    /// name.
+    pub fn choose(&self, name: &str) -> Result<Resolution, ResolveError> {
+        let mut matches = self
+            .sides
+            .iter()
+            .zip(self.revisions.iter().zip(&self.occupants))
+            .filter(|((side, _), _)| side == name)
+            .map(|(_, pair)| pair);
+        let Some((&chosen, &occupant)) = matches.next() else {
+            return Err(ResolveError::UnknownSide {
+                name: name.to_string(),
+            });
+        };
+        if matches.any(|(_, &other)| other != occupant) {
+            return Err(ResolveError::Ambiguous {
+                name: name.to_string(),
+            });
+        }
+        let mut participants = self.revisions.clone();
+        participants.sort_unstable();
+        participants.dedup();
+        Ok(Resolution::new(
+            self.id,
+            self.base,
+            chosen,
+            occupant,
+            name.to_string(),
+            participants,
+        ))
+    }
 }
 
 impl fmt::Display for Conflict {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let names: Vec<&str> = self.sides.iter().map(|(name, _)| name.as_str()).collect();
+        let mut names: Vec<&str> = self.sides.iter().map(|(name, _)| name.as_str()).collect();
+        names.dedup();
         write!(
             f,
             "{} conflict on {} between {}",
@@ -374,6 +853,165 @@ impl fmt::Display for Conflict {
             names.join(", ")
         )
     }
+}
+
+/// Why [`Conflict::choose`] could not record a decision.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ResolveError {
+    /// No side has this name.
+    UnknownSide {
+        /// The requested name.
+        name: String,
+    },
+    /// The name places more than one file in a collision.
+    Ambiguous {
+        /// The requested name.
+        name: String,
+    },
+}
+
+impl fmt::Display for ResolveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownSide { name } => write!(f, "no side named {name} in this conflict"),
+            Self::Ambiguous { name } => {
+                write!(f, "{name} places several files in this collision")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ResolveError {}
+
+/// A reusable decision about one conflict.
+///
+/// It is bound to the exact base, the conflict and every participating
+/// revision. It keeps applying when unrelated changes join the selection and
+/// stops applying when any participant is replaced by a new revision.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resolution {
+    decision: DecisionId,
+    conflict: ConflictId,
+    base: TreeId,
+    chosen: RevisionId,
+    occupant: Option<FileId>,
+    side: String,
+    participants: Vec<RevisionId>,
+}
+
+impl DecisionId {
+    fn derive(
+        conflict: ConflictId,
+        base: TreeId,
+        chosen: RevisionId,
+        occupant: Option<FileId>,
+        side: &str,
+        participants: &[RevisionId],
+    ) -> Self {
+        let mut encoder = Encoder::new(context::DECISION);
+        encoder
+            .bytes(tag::CONFLICT, conflict.as_bytes())
+            .bytes(tag::TREE, base.as_bytes())
+            .bytes(tag::REVISION, chosen.as_bytes())
+            .str(tag::NAME, side)
+            .count(tag::COUNT, participants.len());
+        for participant in participants {
+            encoder.bytes(tag::REVISION, participant.as_bytes());
+        }
+        match occupant {
+            Some(file) => encoder.bytes(tag::FILE, file.as_bytes()),
+            None => encoder.bytes(tag::NONE, &[]),
+        };
+        Self::from_bytes(encoder.digest())
+    }
+}
+
+impl Resolution {
+    fn new(
+        conflict: ConflictId,
+        base: TreeId,
+        chosen: RevisionId,
+        occupant: Option<FileId>,
+        side: String,
+        participants: Vec<RevisionId>,
+    ) -> Self {
+        Self {
+            decision: DecisionId::derive(conflict, base, chosen, occupant, &side, &participants),
+            conflict,
+            base,
+            chosen,
+            occupant,
+            side,
+            participants,
+        }
+    }
+
+    /// This decision's identity.
+    #[must_use]
+    pub const fn id(&self) -> DecisionId {
+        self.decision
+    }
+
+    /// The conflict it decides.
+    #[must_use]
+    pub const fn conflict(&self) -> ConflictId {
+        self.conflict
+    }
+
+    /// The base tree the conflict arose on.
+    #[must_use]
+    pub const fn base(&self) -> TreeId {
+        self.base
+    }
+
+    /// The chosen side's revision.
+    #[must_use]
+    pub const fn chosen(&self) -> RevisionId {
+        self.chosen
+    }
+
+    /// The chosen side's name when the decision was made. Informational:
+    /// matching uses revisions, never names.
+    #[must_use]
+    pub fn side(&self) -> &str {
+        &self.side
+    }
+
+    /// Every participating revision, sorted. Pass this decision to
+    /// [`compose_with`] only when all of them are selected.
+    #[must_use]
+    pub fn participants(&self) -> &[RevisionId] {
+        &self.participants
+    }
+
+    /// Whether every participant is among `changes`.
+    #[must_use]
+    pub fn applies_to(&self, changes: &[Change]) -> bool {
+        self.participants
+            .iter()
+            .all(|revision| changes.iter().any(|change| change.revision == *revision))
+    }
+}
+
+/// Why a [`Resolution`] passed to [`compose_with`] was not used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum StaleReason {
+    /// It was decided on a different base.
+    OtherBase,
+    /// No conflict in this composition matches it: a participant changed,
+    /// was not selected, or the conflict no longer arises.
+    NoSuchConflict,
+}
+
+/// A decision that did not apply.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StaleResolution {
+    /// The decision.
+    pub decision: DecisionId,
+    /// The conflict it decided.
+    pub conflict: ConflictId,
+    /// Why it did not apply.
+    pub reason: StaleReason,
 }
 
 /// Why [`compose`] could not build a candidate.
@@ -397,6 +1035,18 @@ pub enum ComposeError {
     },
     /// Changes disagree; sorted by path, never resolved automatically.
     Conflicts(Vec<Conflict>),
+    /// Two different decisions were given for one conflict.
+    DuplicateResolution {
+        /// The conflict.
+        conflict: ConflictId,
+    },
+    /// A decision names a side that does not take part in its conflict.
+    InvalidResolution {
+        /// The decision.
+        decision: DecisionId,
+    },
+    /// Decisions that matched no conflict. Nothing is applied silently.
+    StaleResolutions(Vec<StaleResolution>),
 }
 
 impl fmt::Display for ComposeError {
@@ -416,6 +1066,31 @@ impl fmt::Display for ComposeError {
                 }
                 Ok(())
             }
+            Self::DuplicateResolution { conflict } => {
+                write!(
+                    f,
+                    "conflict {} has more than one decision",
+                    conflict.short()
+                )
+            }
+            Self::InvalidResolution { decision } => {
+                write!(
+                    f,
+                    "decision {} names no side of its conflict",
+                    decision.short()
+                )
+            }
+            Self::StaleResolutions(stale) => {
+                write!(f, "{} decision(s) no longer apply", stale.len())?;
+                for item in stale {
+                    let reason = match item.reason {
+                        StaleReason::OtherBase => "made on another base",
+                        StaleReason::NoSuchConflict => "no matching conflict",
+                    };
+                    write!(f, "; {}: {reason}", item.decision.short())?;
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -428,12 +1103,43 @@ impl std::error::Error for ComposeError {}
 /// it into a new snapshot once it is accepted.
 #[derive(Clone, Debug)]
 pub struct Candidate {
+    id: CandidateId,
     base: Snapshot,
     changes: Vec<Arc<str>>,
+    revisions: Vec<RevisionId>,
+    decisions: Vec<DecisionId>,
     edits: BTreeMap<Arc<str>, Edit>,
+    /// Every written file with its identity, one entry per write edit.
+    placed: Vec<(Arc<str>, Stored)>,
+}
+
+impl CandidateId {
+    fn derive(base: TreeId, revisions: &[RevisionId], decisions: &[DecisionId]) -> Self {
+        let mut sorted = revisions.to_vec();
+        sorted.sort_unstable();
+        let mut encoder = Encoder::new(context::CANDIDATE);
+        encoder
+            .bytes(tag::TREE, base.as_bytes())
+            .count(tag::COUNT, sorted.len());
+        for revision in &sorted {
+            encoder.bytes(tag::REVISION, revision.as_bytes());
+        }
+        encoder.count(tag::COUNT, decisions.len());
+        for decision in decisions {
+            encoder.bytes(tag::DECISION, decision.as_bytes());
+        }
+        Self::from_bytes(encoder.digest())
+    }
 }
 
 impl Candidate {
+    /// This candidate's identity: base tree, selected revisions and applied
+    /// decisions. Independent of selection order.
+    #[must_use]
+    pub const fn id(&self) -> CandidateId {
+        self.id
+    }
+
     /// The shared base.
     #[must_use]
     pub const fn base(&self) -> &Snapshot {
@@ -443,6 +1149,20 @@ impl Candidate {
     /// Names of the composed changes, sorted by name.
     pub fn changes(&self) -> impl Iterator<Item = &str> {
         self.changes.iter().map(AsRef::as_ref)
+    }
+
+    /// Composed changes as `(name, revision)`, sorted by name.
+    pub fn revisions(&self) -> impl Iterator<Item = (&str, RevisionId)> {
+        self.changes
+            .iter()
+            .map(AsRef::as_ref)
+            .zip(self.revisions.iter().copied())
+    }
+
+    /// Decisions that were applied, sorted.
+    #[must_use]
+    pub fn decisions(&self) -> &[DecisionId] {
+        &self.decisions
     }
 
     /// The combined edits, sorted by path.
@@ -467,16 +1187,14 @@ impl Candidate {
     pub fn materialize(&self) -> Snapshot {
         let mut files = (*self.base.files).clone();
         for (path, edit) in &self.edits {
-            match edit {
-                Edit::Write(blob) => {
-                    files.insert(Arc::clone(path), Arc::clone(blob));
-                }
-                Edit::Delete => {
-                    files.remove(path);
-                }
+            if edit.is_delete() {
+                files.remove(path);
             }
         }
-        Snapshot::from_map(files)
+        for (path, stored) in &self.placed {
+            files.insert(Arc::clone(path), stored.clone());
+        }
+        Snapshot::from_stored(files)
     }
 }
 
@@ -488,11 +1206,43 @@ pub struct CheckedCandidate<'a> {
     verdict: Verdict,
 }
 
+impl EvidenceId {
+    fn derive(candidate: CandidateId, verdict: &Verdict) -> Self {
+        let mut encoder = Encoder::new(context::EVIDENCE);
+        encoder
+            .bytes(tag::CANDIDATE, candidate.as_bytes())
+            .count(tag::COUNT, verdict.outcomes.len());
+        for outcome in &verdict.outcomes {
+            encoder.str(tag::NAME, &outcome.check);
+            match &outcome.result {
+                Ok(()) => encoder.bytes(tag::PASS, &[]),
+                Err(reason) => encoder.str(tag::FAIL, reason),
+            };
+        }
+        Self::from_bytes(encoder.digest())
+    }
+}
+
 impl CheckedCandidate<'_> {
     /// Inspect the outcomes without running the checks again.
     #[must_use]
     pub const fn verdict(&self) -> &Verdict {
         &self.verdict
+    }
+
+    /// The identity of the candidate that was checked.
+    #[must_use]
+    pub const fn candidate_id(&self) -> CandidateId {
+        self.candidate.id
+    }
+
+    /// Identity of this local evidence: the candidate plus each check's name
+    /// and outcome, in order. It records what the checks reported in this
+    /// process; it does not prove which code ran or that anyone else
+    /// verified it.
+    #[must_use]
+    pub fn evidence_id(&self) -> EvidenceId {
+        EvidenceId::derive(self.candidate.id, &self.verdict)
     }
 
     /// Produce the tested snapshot only if at least one check ran and all
@@ -516,8 +1266,9 @@ impl View for Candidate {
 
 /// Combines `changes`, all made against `base`, into a temporary candidate.
 ///
-/// Identical edits from several changes converge. Any disagreement on a path
-/// is reported as a [`Conflict`]; no change silently overrides another. The
+/// Changes are matched by file identity: identical edits converge, a rename
+/// and a content edit of the same file combine, and any disagreement is
+/// reported as a [`Conflict`]; no change silently overrides another. The
 /// result depends only on the inputs: conflicts are sorted by path and sides
 /// are sorted by change name.
 ///
@@ -526,76 +1277,27 @@ impl View for Candidate {
 /// Returns [`ComposeError`] for an empty selection, a repeated change name, a
 /// change made against another base, or conflicting edits.
 pub fn compose(base: &Snapshot, changes: &[Change]) -> Result<Candidate, ComposeError> {
-    if changes.is_empty() {
-        return Err(ComposeError::Empty);
-    }
-    let mut ordered: Vec<_> = changes.iter().collect();
-    ordered.sort_unstable_by_key(|c| &c.name);
-    let mut names: Vec<Arc<str>> = Vec::with_capacity(changes.len());
-    for &change in &ordered {
-        if !base.shares_storage_with(&change.base) && &change.base != base {
-            return Err(ComposeError::BaseMismatch {
-                change: change.name.to_string(),
-                expected: base.id,
-                found: change.base.id,
-            });
-        }
-        if names.last() == Some(&change.name) {
-            return Err(ComposeError::DuplicateChange {
-                name: change.name.to_string(),
-            });
-        }
-        names.push(Arc::clone(&change.name));
-    }
+    merge::compose(base, changes, &[])
+}
 
-    let mut touched: BTreeMap<Arc<str>, Vec<(&Change, &Edit)>> = BTreeMap::new();
-    for change in ordered {
-        for (path, edit) in change.edits.iter() {
-            touched
-                .entry(Arc::clone(path))
-                .or_default()
-                .push((change, edit));
-        }
-    }
-
-    let mut edits = BTreeMap::new();
-    let mut conflicts = Vec::new();
-    for (path, sides) in touched {
-        let Some(((_, first), rest)) = sides.split_first() else {
-            continue;
-        };
-        if rest.iter().all(|(_, edit)| edit == first) {
-            if let Entry::Vacant(slot) = edits.entry(path) {
-                slot.insert((*first).clone());
-            }
-            continue;
-        }
-        let kind = if sides.iter().any(|(_, edit)| edit.is_delete()) {
-            ConflictKind::DeleteEdit
-        } else if base.blob(&path).is_some() {
-            ConflictKind::EditEdit
-        } else {
-            ConflictKind::AddAdd
-        };
-        conflicts.push(Conflict {
-            path: path.to_string(),
-            kind,
-            sides: sides
-                .iter()
-                .map(|(change, edit)| (change.name.to_string(), (*edit).clone()))
-                .collect(),
-        });
-    }
-
-    if conflicts.is_empty() {
-        Ok(Candidate {
-            base: base.clone(),
-            changes: names,
-            edits,
-        })
-    } else {
-        Err(ComposeError::Conflicts(conflicts))
-    }
+/// Like [`compose`], but applies explicit decisions to matching conflicts.
+///
+/// A decision applies only to the conflict it was made for: same base, same
+/// contested file or path and the same participating revisions.
+///
+/// # Errors
+///
+/// Returns the errors of [`compose`] for conflicts without a decision.
+/// Without remaining conflicts, returns [`ComposeError::StaleResolutions`]
+/// when any decision matched nothing, [`ComposeError::DuplicateResolution`]
+/// for two different decisions on one conflict and
+/// [`ComposeError::InvalidResolution`] for a decision that names no side.
+pub fn compose_with(
+    base: &Snapshot,
+    changes: &[Change],
+    resolutions: &[Resolution],
+) -> Result<Candidate, ComposeError> {
+    merge::compose(base, changes, resolutions)
 }
 
 /// The function a [`Check`] runs.
@@ -709,35 +1411,9 @@ fn overlay_paths<'a>(base: &'a Snapshot, edits: &'a BTreeMap<Arc<str>, Edit>) ->
     paths.extend(
         edits
             .iter()
-            .filter(|(path, edit)| !edit.is_delete() && base.blob(path).is_none())
+            .filter(|(path, edit)| !edit.is_delete() && !base.has(path))
             .map(|(path, _)| path.as_ref()),
     );
     paths.sort_unstable();
     paths
-}
-
-/// 64-bit FNV-1a with length-prefixed fields, so that the id is stable across
-/// platforms and runs.
-struct Fnv(u64);
-
-impl Fnv {
-    const fn new() -> Self {
-        Self(0xcbf2_9ce4_8422_2325)
-    }
-
-    fn bytes(&mut self, bytes: &[u8]) {
-        for byte in bytes {
-            self.0 ^= u64::from(*byte);
-            self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
-        }
-    }
-
-    fn field(&mut self, bytes: &[u8]) {
-        self.bytes(&(bytes.len() as u64).to_le_bytes());
-        self.bytes(bytes);
-    }
-
-    const fn finish(&self) -> u64 {
-        self.0
-    }
 }
