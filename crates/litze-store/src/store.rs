@@ -210,7 +210,7 @@ fn tree_key(id: TreeId) -> String {
     format!("tree-{id}")
 }
 
-fn revision_key(id: RevisionId) -> String {
+pub(crate) fn revision_key(id: RevisionId) -> String {
     format!("revision-{id}")
 }
 
@@ -497,9 +497,30 @@ impl<B: Backend> Store<B> {
         self.validate_all(false).map(|(index, _)| index)
     }
 
-    /// Parses every installed name, then validates every record in
-    /// dependency order. Returns the index and each release's evidence.
+    /// The backend, for crate-internal drivers.
+    pub(crate) const fn backend(&self) -> &B {
+        &self.backend
+    }
+
+    /// Mark every decision participant and release input while validating
+    /// the store. Require canonical bytes before allowing any deletion.
+    pub(crate) fn reachable(&self) -> Result<(Index, BTreeSet<RevisionId>), Error> {
+        let mut referenced = BTreeSet::new();
+        let (index, _) = self.validate_pass(true, |ids| referenced.extend(ids.iter().copied()))?;
+        Ok((index, referenced))
+    }
+
     fn validate_all(&self, require_canonical: bool) -> Result<(Index, Vec<EvidenceId>), Error> {
+        self.validate_pass(require_canonical, |_| {})
+    }
+
+    /// Validate in dependency order. Only the collector needs to remember
+    /// references. Rebuilding and synchronizing avoid allocating a mark set.
+    fn validate_pass(
+        &self,
+        require_canonical: bool,
+        mut mark: impl FnMut(&[RevisionId]),
+    ) -> Result<(Index, Vec<EvidenceId>), Error> {
         let mut snapshots = BTreeSet::new();
         let mut revisions = BTreeSet::new();
         let mut decisions = BTreeSet::new();
@@ -526,11 +547,13 @@ impl<B: Backend> Store<B> {
             loader.revision(id)?;
         }
         for &id in &decisions {
-            loader.decision(id)?;
+            mark(loader.decision(id)?.participants());
         }
         let mut evidence = Vec::with_capacity(releases.len());
         for &id in &releases {
-            evidence.push(loader.release(id)?.0.evidence);
+            let (release, _) = loader.release(id)?;
+            mark(&release.revisions);
+            evidence.push(release.evidence);
         }
         let index = Index {
             snapshots: snapshots.into_iter().collect(),

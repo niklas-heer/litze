@@ -9,6 +9,15 @@
 //! The directory is trusted and dedicated to one store. Entries that cannot
 //! be records, such as symbolic links or directories, make reads and listings
 //! fail instead of being skipped. Only Linux and macOS are supported.
+//!
+//! Every handle holds a shared `flock` on the directory for its lifetime.
+//! Garbage collection takes the exclusive lock without waiting, so it never
+//! runs while any handle, in any cooperating process, can read or write.
+//!
+//! A pin is a local, hidden hard link `.litze-pin-<owner>-<revision>` to a
+//! revision record. Pins never appear in [`Backend::keys`], so listings,
+//! inventories and replication ignore them; collection retains every pinned
+//! revision.
 
 use std::collections::hash_map::RandomState;
 use std::fmt::Write as _;
@@ -20,9 +29,13 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use litze::{BlobId, RevisionId};
+use nix::fcntl::{Flock, FlockArg, OFlag};
+
 use crate::Backend;
 
 const STAGE_PREFIX: &str = ".litze-tmp-";
+const PIN_PREFIX: &str = ".litze-pin-";
 const STAGE_HEX: usize = 32;
 const KEY_HEX: usize = 64;
 const KINDS: [&str; 4] = ["tree", "revision", "decision", "release"];
@@ -34,10 +47,15 @@ const STAGE_ATTEMPTS: usize = 16;
 /// Each handle owns at most one private stage. A stage left behind by a
 /// crash or a failed write stays on disk; listings ignore it and no handle
 /// removes another writer's stage.
+///
+/// The handle keeps a lock on the directory until it is dropped: shared for
+/// handles from [`Disk::open`], exclusive only inside garbage collection.
 #[derive(Debug)]
 pub struct Disk {
     dir: PathBuf,
     stage: Option<Stage>,
+    lock: Flock<File>,
+    exclusive: bool,
 }
 
 #[derive(Debug)]
@@ -51,19 +69,48 @@ struct Stage {
 impl Disk {
     /// Open an existing directory. It is never created.
     ///
+    /// The handle holds a shared lock on the directory until it is dropped.
+    /// Any number of handles can share it, in one process or many.
+    ///
     /// # Errors
     ///
     /// Fails when the path is missing, is not a directory or cannot be
-    /// resolved.
+    /// resolved, and with [`ErrorKind::WouldBlock`] while garbage collection
+    /// holds the directory. Opening never waits for the lock.
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
+        Self::locked(path.as_ref(), false)
+    }
+
+    /// Open an existing directory for garbage collection, excluding every
+    /// other handle until the returned one is dropped.
+    ///
+    /// # Errors
+    ///
+    /// As [`Disk::open`], and [`ErrorKind::WouldBlock`] while any other
+    /// handle is open.
+    pub(crate) fn open_exclusive(path: &Path) -> io::Result<Self> {
+        Self::locked(path, true)
+    }
+
+    fn locked(path: &Path, exclusive: bool) -> io::Result<Self> {
         let dir = fs::canonicalize(path)?;
-        if !fs::metadata(&dir)?.is_dir() {
-            return Err(io::Error::new(
-                ErrorKind::NotADirectory,
-                format!("{} is not a directory", dir.display()),
-            ));
-        }
-        Ok(Self { dir, stage: None })
+        // A mistaken path to a FIFO must fail before open can block.
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(OFlag::O_DIRECTORY.bits())
+            .open(&dir)?;
+        let mode = if exclusive {
+            FlockArg::LockExclusiveNonblock
+        } else {
+            FlockArg::LockSharedNonblock
+        };
+        let lock = Flock::lock(file, mode).map_err(|(_, errno)| io::Error::from(errno))?;
+        Ok(Self {
+            dir,
+            stage: None,
+            lock,
+            exclusive,
+        })
     }
 
     /// The resolved store directory.
@@ -88,6 +135,148 @@ impl Disk {
             .as_mut()
             .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "no active stage"))
     }
+
+    /// The logical length of an installed record, which must be a regular
+    /// file.
+    pub(crate) fn record_len(&self, key: &str) -> io::Result<u64> {
+        let meta = fs::symlink_metadata(self.record_path(key)?)?;
+        if !meta.file_type().is_file() {
+            return Err(not_regular(key));
+        }
+        Ok(meta.len())
+    }
+
+    /// Removes an installed record. Only an exclusive handle may do this;
+    /// the caller syncs the directory afterwards.
+    pub(crate) fn remove_record(&mut self, key: &str) -> io::Result<()> {
+        if !self.exclusive {
+            return Err(io::Error::new(
+                ErrorKind::PermissionDenied,
+                "records are removed only under the exclusive lock",
+            ));
+        }
+        let path = self.record_path(key)?;
+        if !fs::symlink_metadata(&path)?.file_type().is_file() {
+            return Err(not_regular(key));
+        }
+        fs::remove_file(path)
+    }
+
+    /// Every name in the directory that starts with the pin prefix, sorted,
+    /// whether or not it is well formed.
+    pub(crate) fn pin_names(&self) -> io::Result<Vec<String>> {
+        let mut names = Vec::new();
+        for entry in fs::read_dir(&self.dir)? {
+            let name = entry?.file_name();
+            // Non-UTF-8 names fail in `keys`; they can never be pins.
+            if let Some(name) = name.to_str() {
+                if name.starts_with(PIN_PREFIX) {
+                    names.push(name.to_owned());
+                }
+            }
+        }
+        names.sort_unstable();
+        Ok(names)
+    }
+
+    /// Whether the pin `name` and the record `key` are both regular files
+    /// and the same inode. A missing pin or record is `false`.
+    pub(crate) fn pin_links(&self, name: &str, key: &str) -> io::Result<bool> {
+        let target = self.record_path(key)?;
+        let pin = self.dir.join(name);
+        let (pin, target) = match (fs::symlink_metadata(pin), fs::symlink_metadata(target)) {
+            (Ok(pin), Ok(target)) => (pin, target),
+            (Err(err), _) | (_, Err(err)) if err.kind() == ErrorKind::NotFound => {
+                return Ok(false);
+            }
+            (Err(err), _) | (_, Err(err)) => return Err(err),
+        };
+        Ok(pin.file_type().is_file()
+            && target.file_type().is_file()
+            && pin.dev() == target.dev()
+            && pin.ino() == target.ino())
+    }
+
+    /// Links the pin for `owner` to the stored record `key` of `revision`.
+    /// The caller has validated the record. Syncs the directory before
+    /// linking, so the record's name is durable before anything relies on
+    /// it, and after.
+    pub(crate) fn link_pin(
+        &mut self,
+        owner: BlobId,
+        revision: RevisionId,
+        key: &str,
+    ) -> io::Result<()> {
+        let target = self.record_path(key)?;
+        let name = pin_name(owner, revision);
+        self.sync_dir()?;
+        match fs::symlink_metadata(self.dir.join(&name)) {
+            Ok(_) => {}
+            Err(err) if err.kind() == ErrorKind::NotFound => {
+                match fs::hard_link(&target, self.dir.join(&name)) {
+                    Ok(()) => {}
+                    // A concurrent pin of the same pair won; check it below.
+                    Err(err) if err.kind() == ErrorKind::AlreadyExists => {}
+                    Err(err) => return Err(err),
+                }
+            }
+            Err(err) => return Err(err),
+        }
+        if !self.pin_links(&name, key)? {
+            return Err(foreign_pin(&name));
+        }
+        self.sync_dir()
+    }
+
+    /// Removes the pin for `owner` on `revision` if it links to the record
+    /// `key`, and syncs the directory even when no pin was present.
+    pub(crate) fn unlink_pin(
+        &mut self,
+        owner: BlobId,
+        revision: RevisionId,
+        key: &str,
+    ) -> io::Result<()> {
+        let name = pin_name(owner, revision);
+        let path = self.dir.join(&name);
+        match fs::symlink_metadata(&path) {
+            Ok(_) => {
+                if !self.pin_links(&name, key)? {
+                    return Err(foreign_pin(&name));
+                }
+                match fs::remove_file(&path) {
+                    Ok(()) => {}
+                    Err(err) if err.kind() == ErrorKind::NotFound => {}
+                    Err(err) => return Err(err),
+                }
+            }
+            Err(err) if err.kind() == ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+        self.sync_dir()
+    }
+}
+
+/// The pin name for `owner` on `revision`.
+pub(crate) fn pin_name(owner: BlobId, revision: RevisionId) -> String {
+    format!("{PIN_PREFIX}{owner}-{revision}")
+}
+
+/// Parses a well-formed pin name. Any other spelling, including uppercase
+/// hex, is `None`.
+pub(crate) fn parse_pin(name: &str) -> Option<(BlobId, RevisionId)> {
+    let rest = name.strip_prefix(PIN_PREFIX)?;
+    let (owner, revision) = rest.split_once('-')?;
+    if !is_lower_hex(owner, KEY_HEX) || !is_lower_hex(revision, KEY_HEX) {
+        return None;
+    }
+    Some((owner.parse().ok()?, revision.parse().ok()?))
+}
+
+fn foreign_pin(name: &str) -> io::Error {
+    io::Error::new(
+        ErrorKind::InvalidData,
+        format!("pin {name:?} does not link to its revision record"),
+    )
 }
 
 impl Backend for Disk {
@@ -127,7 +316,9 @@ impl Backend for Disk {
             if !entry.file_type()?.is_file() {
                 return Err(not_regular(&name));
             }
-            if !is_stage(&name) {
+            // Well-formed pins are local; malformed ones stay visible so
+            // strict listings reject them.
+            if !is_stage(&name) && parse_pin(&name).is_none() {
                 keys.push(name);
             }
         }
@@ -208,7 +399,7 @@ impl Backend for Disk {
     }
 
     fn sync_dir(&mut self) -> io::Result<()> {
-        File::open(&self.dir)?.sync_all()
+        self.lock.sync_all()
     }
 }
 

@@ -76,6 +76,9 @@ fn open_requires_an_existing_directory() {
     let file = dir.join("file");
     fs::write(&file, b"x").unwrap();
     assert!(Disk::open(&file).is_err());
+    let fifo = dir.join("pipe");
+    nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRWXU).unwrap();
+    assert!(Disk::open(&fifo).is_err());
     assert_eq!(
         Disk::open(&dir).unwrap().path(),
         fs::canonicalize(&dir).unwrap()

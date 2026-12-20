@@ -1,5 +1,6 @@
 //! Reconcile two trusted, dedicated Litze stores over a bidirectional stream.
-//! Both parties share the entire store, including drafts and check receipts.
+//! Both parties share all immutable records, including drafts and check receipts.
+//! Workspace holds stay local. Sync can restore a collected draft from a peer.
 //! The caller supplies authentication and privacy and excludes other writers.
 
 mod protocol;

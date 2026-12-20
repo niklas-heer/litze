@@ -66,3 +66,55 @@ fn invalid_destinations_fail_before_starting_a_session() -> std::io::Result<()> 
     }
     Ok(())
 }
+
+#[test]
+fn holds_are_local_and_a_peer_can_restore_a_collected_revision()
+-> Result<(), Box<dyn std::error::Error>> {
+    const NONE: [litze::RevisionId; 0] = [];
+    let path =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("sync-gc-{}", std::process::id()));
+    fs::create_dir(&path)?;
+    let source = path.join("source");
+    let peer = path.join("peer");
+    fs::create_dir(&source)?;
+    fs::create_dir(&peer)?;
+    let base = Snapshot::new([("file", "base")]);
+    let mut draft = base.fork("offline");
+    draft.write("file", "older");
+    let revision = draft.change();
+    let owner = litze::BlobId::of(b"reviewer");
+    let id = {
+        let mut store = Store::new(Disk::open(&source)?);
+        store.put_snapshot(&base)?;
+        let id = store.put_revision(&revision)?;
+        store.pin_revision(owner, id)?;
+        id
+    };
+    let exchange = || -> std::io::Result<()> {
+        let run = Command::new(SYNC)
+            .arg("local")
+            .args([&source, &peer])
+            .output()?;
+        assert!(run.status.success(), "{run:?}");
+        Ok(())
+    };
+    exchange()?;
+    {
+        let store = Store::new(Disk::open(&peer)?);
+        assert_eq!(store.pinned_revisions(owner)?, NONE);
+        assert_eq!(store.revision(id)?, revision);
+    }
+    assert_eq!(litze_store::collect(&peer, &[id], true)?.eligible, [id]);
+    assert_eq!(Store::new(Disk::open(&peer)?).rebuild()?.revisions, NONE);
+    assert_eq!(litze_store::collect(&source, &[id], true)?.protected, [id]);
+    exchange()?;
+    let restored = Store::new(Disk::open(&peer)?);
+    assert_eq!(restored.revision(id)?, revision);
+    assert_eq!(restored.pinned_revisions(owner)?, NONE);
+    assert_eq!(
+        Store::new(Disk::open(&source)?).pinned_revisions(owner)?,
+        [id]
+    );
+    fs::remove_dir_all(path)?;
+    Ok(())
+}
