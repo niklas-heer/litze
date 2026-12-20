@@ -11,10 +11,10 @@
 use std::io;
 use std::path::Path;
 
-use litze::{BlobId, RevisionId};
+use litze::{BlobId, Change, RevisionId};
 use serde::Serialize;
 
-use crate::disk::parse_pin;
+use crate::disk::{PinLink, parse_pin};
 use crate::store::revision_key;
 use crate::{Backend, Disk, Error, Store};
 
@@ -66,7 +66,8 @@ enum Boundary {
 ///
 /// A preview (`apply` false) changes nothing. Applying syncs the directory
 /// before the first removal, which also makes any earlier unpin durable,
-/// and again after the last, even when nothing is eligible. An interrupted
+/// and again if it removed any records. Even an empty retry confirms
+/// earlier removals with the first sync. An interrupted
 /// sweep can leave any subset of the eligible revisions removed; retrying
 /// with the same candidates reports those as absent and finishes the rest.
 ///
@@ -126,7 +127,9 @@ fn collect_with(
             disk.remove_record(&revision_key(id))?;
             boundary(Boundary::Removed(position))?;
         }
-        disk.sync_dir()?;
+        if !collection.eligible.is_empty() {
+            disk.sync_dir()?;
+        }
     }
     Ok(collection)
 }
@@ -143,10 +146,45 @@ impl Store<Disk> {
     /// its base, and [`Error::Io`] when a link or barrier fails or a
     /// different file already holds the pin's name.
     pub fn pin_revision(&mut self, owner: BlobId, revision: RevisionId) -> Result<(), Error> {
-        self.revision(revision)?;
+        self.pin_revision_with(revision, |_| Ok(owner))
+    }
+
+    /// Inspect the stored change before choosing its owner. A workspace can
+    /// check the base tree before creating an identity, without loading the
+    /// same revision twice.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::pin_revision`]. If `owner` fails, no pin is added.
+    pub fn pin_revision_with(
+        &mut self,
+        revision: RevisionId,
+        owner: impl FnOnce(&Change) -> Result<BlobId, Error>,
+    ) -> Result<(), Error> {
+        let owner = owner(&self.revision(revision)?)?;
+        // A writer may have exited after installing the revision but
+        // before syncing its name.
+        self.backend_mut().sync_dir()?;
         self.backend_mut()
             .link_pin(owner, revision, &revision_key(revision))?;
         Ok(())
+    }
+
+    /// Store and pin a revision without reloading it between operations.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::put_revision`] and [`Self::pin_revision`]. A failed pin
+    /// can leave the revision stored. Retrying confirms both names.
+    pub fn put_pinned_revision(
+        &mut self,
+        owner: BlobId,
+        change: &Change,
+    ) -> Result<RevisionId, Error> {
+        // put_revision confirms the record and its directory even on retry.
+        let id = self.put_revision(change)?;
+        self.backend_mut().link_pin(owner, id, &revision_key(id))?;
+        Ok(id)
     }
 
     /// Removes `owner`'s pin on `revision`. Unpinning an absent pin is a
@@ -182,20 +220,26 @@ impl Store<Disk> {
     /// Every pin, validated: a well-formed name and a regular file that is
     /// the same inode as its revision record. Sorted by owner and revision.
     fn pins(&self) -> Result<Vec<(BlobId, RevisionId)>, Error> {
-        let disk = self.backend();
+        self.validate_pins(self.backend().pin_names()?)
+    }
+
+    fn validate_pins(&self, names: Vec<String>) -> Result<Vec<(BlobId, RevisionId)>, Error> {
         let mut pins = Vec::new();
-        for name in disk.pin_names()? {
+        for name in names {
             let (owner, revision) =
                 parse_pin(&name).ok_or_else(|| Error::UnexpectedKey { key: name.clone() })?;
-            if !disk.pin_links(&name, &revision_key(revision))? {
-                return Err(Error::Inconsistent {
-                    key: name,
-                    reason: "the pin does not link to its revision record",
-                });
+            match self.backend().pin_link(&name, &revision_key(revision))? {
+                PinLink::Missing => {}
+                PinLink::Invalid => {
+                    return Err(Error::Inconsistent {
+                        key: name,
+                        reason: "the pin does not link to its revision record",
+                    });
+                }
+                PinLink::Matches => pins.push((owner, revision)),
             }
-            pins.push((owner, revision));
         }
-        pins.sort_unstable();
+        // pin_names sorts by fixed-width lowercase owner and revision IDs.
         Ok(pins)
     }
 }

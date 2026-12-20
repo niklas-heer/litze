@@ -504,3 +504,48 @@ fn process_exit_mid_sweep_then_retry() {
         fixture.finish(&before);
     }
 }
+
+#[test]
+fn shared_listing_tolerates_unpin_between_scan_and_validation() {
+    let f = Fixture::new("unpin-race");
+    let reader = Store::new(Disk::open(&f.dir).unwrap());
+    let mut writer = Store::new(Disk::open(&f.dir).unwrap());
+    writer.pin_revision(owner(2), f.drafts[0]).unwrap();
+    let names = reader.backend().pin_names().unwrap();
+    assert_eq!(names.len(), 2);
+
+    writer.unpin_revision(owner(2), f.drafts[0]).unwrap();
+    assert_eq!(
+        reader.validate_pins(names.clone()).unwrap(),
+        [(owner(1), f.pinned)]
+    );
+    drop(reader);
+    drop(writer);
+
+    // An exclusive scan cannot race another cooperating writer.
+    let collector = Store::new(Disk::open_exclusive(&f.dir).unwrap());
+    assert!(matches!(
+        collector.validate_pins(names),
+        Err(Error::Inconsistent { .. })
+    ));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn malformed_pin_bytes_stop_both_listing_and_collection() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let f = Fixture::new("pin-utf8");
+    fs::write(f.dir.join(OsStr::from_bytes(b".litze-pin-\xff")), []).unwrap();
+    let store = Store::new(Disk::open(&f.dir).unwrap());
+    assert!(
+        matches!(store.pinned_revisions(owner(1)), Err(Error::Io(e)) if e.kind() == ErrorKind::InvalidData)
+    );
+    drop(store);
+    assert!(collect(&f.dir, &f.drafts, true).is_err());
+    assert!(
+        f.drafts
+            .iter()
+            .all(|id| f.dir.join(revision_key(*id)).exists())
+    );
+}

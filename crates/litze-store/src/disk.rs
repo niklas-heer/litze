@@ -42,6 +42,15 @@ const KINDS: [&str; 4] = ["tree", "revision", "decision", "release"];
 /// Attempts before giving up on finding an unused stage name.
 const STAGE_ATTEMPTS: usize = 16;
 
+/// A shared handle can observe a concurrent unpin between listing and
+/// checking the link. A missing target, in contrast, is always damage.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PinLink {
+    Matches,
+    Missing,
+    Invalid,
+}
+
 /// A store directory on the local file system.
 ///
 /// Each handle owns at most one private stage. A stage left behind by a
@@ -168,39 +177,44 @@ impl Disk {
         let mut names = Vec::new();
         for entry in fs::read_dir(&self.dir)? {
             let name = entry?.file_name();
-            // Non-UTF-8 names fail in `keys`; they can never be pins.
-            if let Some(name) = name.to_str() {
-                if name.starts_with(PIN_PREFIX) {
-                    names.push(name.to_owned());
-                }
+            if name.as_encoded_bytes().starts_with(PIN_PREFIX.as_bytes()) {
+                names.push(name.into_string().map_err(|_| {
+                    io::Error::new(ErrorKind::InvalidData, "pin name is not UTF-8")
+                })?);
             }
         }
         names.sort_unstable();
         Ok(names)
     }
 
-    /// Whether the pin `name` and the record `key` are both regular files
-    /// and the same inode. A missing pin or record is `false`.
-    pub(crate) fn pin_links(&self, name: &str, key: &str) -> io::Result<bool> {
-        let target = self.record_path(key)?;
-        let pin = self.dir.join(name);
-        let (pin, target) = match (fs::symlink_metadata(pin), fs::symlink_metadata(target)) {
-            (Ok(pin), Ok(target)) => (pin, target),
-            (Err(err), _) | (_, Err(err)) if err.kind() == ErrorKind::NotFound => {
-                return Ok(false);
+    pub(crate) fn pin_link(&self, name: &str, key: &str) -> io::Result<PinLink> {
+        let pin = match fs::symlink_metadata(self.dir.join(name)) {
+            Ok(meta) => meta,
+            // No other cooperating handle can unpin under the exclusive lock.
+            Err(err) if err.kind() == ErrorKind::NotFound && !self.exclusive => {
+                return Ok(PinLink::Missing);
             }
-            (Err(err), _) | (_, Err(err)) => return Err(err),
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(PinLink::Invalid),
+            Err(err) => return Err(err),
         };
-        Ok(pin.file_type().is_file()
-            && target.file_type().is_file()
+        let target = match fs::symlink_metadata(self.record_path(key)?) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(PinLink::Invalid),
+            Err(err) => return Err(err),
+        };
+        if pin.is_file()
+            && target.is_file()
             && pin.dev() == target.dev()
-            && pin.ino() == target.ino())
+            && pin.ino() == target.ino()
+        {
+            Ok(PinLink::Matches)
+        } else {
+            Ok(PinLink::Invalid)
+        }
     }
 
-    /// Links the pin for `owner` to the stored record `key` of `revision`.
-    /// The caller has validated the record. Syncs the directory before
-    /// linking, so the record's name is durable before anything relies on
-    /// it, and after.
+    /// The caller has validated the revision and synced its name before
+    /// adding this reference. Confirm the new name even on retry.
     pub(crate) fn link_pin(
         &mut self,
         owner: BlobId,
@@ -209,21 +223,21 @@ impl Disk {
     ) -> io::Result<()> {
         let target = self.record_path(key)?;
         let name = pin_name(owner, revision);
-        self.sync_dir()?;
-        match fs::symlink_metadata(self.dir.join(&name)) {
-            Ok(_) => {}
-            Err(err) if err.kind() == ErrorKind::NotFound => {
-                match fs::hard_link(&target, self.dir.join(&name)) {
-                    Ok(()) => {}
-                    // A concurrent pin of the same pair won; check it below.
-                    Err(err) if err.kind() == ErrorKind::AlreadyExists => {}
-                    Err(err) => return Err(err),
+        match fs::hard_link(target, self.dir.join(&name)) {
+            Ok(()) => {}
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => {
+                match self.pin_link(&name, key)? {
+                    PinLink::Matches => {}
+                    PinLink::Invalid => return Err(foreign_pin(&name)),
+                    PinLink::Missing => {
+                        return Err(io::Error::new(
+                            ErrorKind::WouldBlock,
+                            "pin was concurrently removed",
+                        ));
+                    }
                 }
             }
             Err(err) => return Err(err),
-        }
-        if !self.pin_links(&name, key)? {
-            return Err(foreign_pin(&name));
         }
         self.sync_dir()
     }
@@ -237,20 +251,14 @@ impl Disk {
         key: &str,
     ) -> io::Result<()> {
         let name = pin_name(owner, revision);
-        let path = self.dir.join(&name);
-        match fs::symlink_metadata(&path) {
-            Ok(_) => {
-                if !self.pin_links(&name, key)? {
-                    return Err(foreign_pin(&name));
-                }
-                match fs::remove_file(&path) {
-                    Ok(()) => {}
-                    Err(err) if err.kind() == ErrorKind::NotFound => {}
-                    Err(err) => return Err(err),
-                }
-            }
-            Err(err) if err.kind() == ErrorKind::NotFound => {}
-            Err(err) => return Err(err),
+        match self.pin_link(&name, key)? {
+            PinLink::Missing => {}
+            PinLink::Invalid => return Err(foreign_pin(&name)),
+            PinLink::Matches => match fs::remove_file(self.dir.join(&name)) {
+                Ok(()) => {}
+                Err(err) if err.kind() == ErrorKind::NotFound => {}
+                Err(err) => return Err(err),
+            },
         }
         self.sync_dir()
     }
