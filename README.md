@@ -143,6 +143,21 @@ that the network is down. The file stays in the listing.
 To run the two-agent tests on Linux with `/dev/fuse` and `fusermount3`,
 use `mise run mount-test`.
 
+## Ship what passed
+
+The build worker goes offline after testing the new warehouse routing
+rule. You can still put the exact file it tested into service. A retry
+after a lost reply confirms which version is live.
+
+```sh
+cargo run --locked -p litze-ci --example delivery
+```
+
+[Run the same plan locally or over SSH](docs/delivery.md). Check a file
+directly or build and test in separate containers. The operator chooses
+the plan, worker and destination. Contributors can submit changes without
+getting permission to deploy them.
+
 ## Scope
 
 The core library shares snapshots in memory. Give agents separate OS accounts
@@ -151,12 +166,13 @@ Litze compares whole files. The optional `litze-store` crate targets trusted
 local directories on Linux and macOS. The `litze` CLI remains stateless.
 The separate `litze-sync` command exchanges whole stores while writers
 are idle. The Linux mount supports regular files and implicit directories.
-It buffers whole files. There’s no policy language or distributed test
-runner yet.
+It buffers whole files. Delivery targets one file in a trusted local
+directory. Container builds require Linux and rootless Podman.
+Morrow policies and multi-machine deployments are still proposals.
 
 The [prototype scorecard](docs/scorecard.md) and [benchmarks](docs/performance.md)
 cover in-memory work. The [design proposal](docs/vision.md) describes
-shared components and remote checks. A separate [set of experiments](docs/distributed-scorecard.md)
+shared components and extension policies. A separate [set of experiments](docs/distributed-scorecard.md)
 covers the work needed before a team can depend on a server.
 
 ## Development
@@ -170,6 +186,7 @@ cargo run --locked --quiet -- demo
 cargo run --locked --quiet --example warehouse
 cargo run --locked --quiet -p litze-store --example recover
 cargo run --locked --quiet -p litze-sync --example offline
+cargo run --locked --quiet -p litze-ci --example delivery
 ```
 
 With [mise](https://mise.jdx.dev/), run `mise install` and `mise run check`
@@ -180,6 +197,7 @@ and the steps from private edits to an accepted snapshot. Use
 `mise run storage-cost` to measure local writes and recovery. Run
 `mise run sync-cost` to measure a small TCP exchange on one machine.
 Use `mise run mount-cost` for the workspace API and `mise run fuse-cost`
-for reads through a pair of Linux mounts.
+for reads through a pair of Linux mounts. Run `mise run delivery-test`
+for a private SSH session and `mise run delivery-ssh-cost` to time it.
 
 [MIT license](LICENSE)

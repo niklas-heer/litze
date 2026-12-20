@@ -11,8 +11,9 @@ tested. Share the failure with the agent, keep one useful edit or discard
 the experiment. Nobody has to put their work back.
 
 That’s the experience we want. The [prototype](../README.md) handles
-in-memory workspaces, whole-file conflicts, checks, [local recovery](storage.md),
-[sync between trusted stores](sync.md) and [Linux mounts](mount.md).
+in-memory workspaces, whole-file conflicts and checks. You can try
+[local recovery](storage.md), [sync between trusted stores](sync.md),
+[Linux mounts](mount.md) and [verification and delivery](delivery.md).
 The rest of this page describes a possible design. It assumes no Git repository or protocol.
 
 ## Browse everything you can use
@@ -65,6 +66,11 @@ contributor is allowed to see.
 
 ## Run the same check here or elsewhere
 
+Today you can [freeze a plan](delivery.md) and run it here or over SSH.
+A separate operator policy chooses which plan and worker can supply the
+next file to a delivery target. We want projects to be able to choose
+the checks automatically.
+
 The Rust host could give a small [Morrow](https://morrow-lang.org/) function
 a summary of the edits. A project might require a compatibility test when
 a public interface changes. Let the function choose checks from a registry.
@@ -97,8 +103,8 @@ diagnosis with all 256 ways a check can behave across three changes. The
 [local store](storage.md) runs its write protocol against a simulated
 directory and a real one. The [sync tests](sync.md) reconnect offline
 writers and restart a server on one machine. The remaining
-[distributed experiments](distributed-scorecard.md) include remote checks
-and extension policies.
+[distributed experiments](distributed-scorecard.md) include garbage collection,
+extension policies and scale tests.
 
 The bigger question is how much attention this saves. Give teams the same
 failure with ten concurrent changes. Measure the time to identify the

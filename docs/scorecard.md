@@ -3,7 +3,7 @@
 **100/100 on 20 December 2026.** The in-memory prototype earned 70/70
 for architecture and correctness and 30/30 for performance. A separate
 [distributed scorecard](distributed-scorecard.md) tracks local storage,
-synchronization, mounted workspaces and the remaining experiments.
+synchronization, mounted workspaces, delivery and the remaining experiments.
 
 Litze can now find a pair of changes that fail together and show which
 edits you can still keep. In the retry example, you can
@@ -73,5 +73,5 @@ with `materialize`. An ID tells you what result a caller recorded. It
 cannot prove who ran a test or what code executed.
 
 This score covers work in memory. The [distributed experiments](distributed-scorecard.md)
-track [local recovery](storage.md), [offline synchronization](sync.md) and
-[mounted workspaces](mount.md) separately.
+track [local recovery](storage.md), [offline synchronization](sync.md),
+[mounted workspaces](mount.md) and [delivery](delivery.md) separately.

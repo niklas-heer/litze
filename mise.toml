@@ -22,6 +22,7 @@ run = [
   "cargo run --locked --quiet --example warehouse",
   "cargo run --locked --quiet -p litze-store --example recover",
   "cargo run --locked --quiet -p litze-sync --example offline",
+  "cargo run --locked --quiet -p litze-ci --example delivery",
 ]
 
 [tasks.score]
@@ -59,3 +60,29 @@ run = "cargo run --locked --release -p litze-mount --example mount_cost"
 [tasks.fuse-cost]
 description = "Measure reads through two real Linux mounts"
 run = "cargo test --release --locked -p litze-mount --test client kernel_read_cost -- --ignored --nocapture"
+
+[tasks.delivery-test]
+description = "Verify and promote through an isolated Linux OpenSSH session"
+run = [
+  "cargo build --locked --release -p litze-ci -p litze-mount --bins",
+  "bash crates/litze-ci/tests/loopback.sh",
+]
+
+[tasks.delivery-cost]
+description = "Measure local verification, staging, promotion and retry"
+run = "cargo run --release --locked -p litze-ci --example ci_cost"
+
+[tasks.delivery-ssh-cost]
+description = "Include a fresh local OpenSSH session in verification measurements"
+run = [
+  "cargo build --locked --release -p litze-ci --bin litze-ci --example ci_cost",
+  "bash crates/litze-ci/tests/loopback.sh cost",
+]
+
+[tasks.delivery-demo]
+description = "Retry a promotion without re-running the build"
+run = "cargo run --locked --quiet -p litze-ci --example delivery"
+
+[tasks.delivery-container-test]
+description = "Exercise the build and test containers with a local Alpine image"
+run = "cargo test --locked -p litze-ci --lib container::tests::podman -- --ignored"

@@ -1,9 +1,10 @@
 # How we’ll assess a distributed Litze
 
-**55/100 on 20 December 2026.** Eleven experiments pass on one machine.
+**70/100 on 20 December 2026.** Fourteen experiments pass on one machine.
 Two agents can mount the same snapshot on Linux, share downloaded files
 and keep separate edits. After reconnecting, they can exchange saved
-revisions in either order. The [in-memory score](scorecard.md) stays separate.
+revisions in either order. The same plan runs locally or over SSH, and
+a rollout can resume without rebuilding. The [in-memory score](scorecard.md) stays separate.
 
 Give each of the following experiments five points once a repeatable test
 or recorded measurement demonstrates it. A feature description earns no
@@ -27,7 +28,7 @@ reproduction you can find.
 Treat lost work, unauthorized access, duplicate releases and accepting the
 wrong test result as release blockers regardless of the total.
 
-## Evidence for the first 55 points
+## Evidence for the first 70 points
 
 | Area | Earned | What we observed |
 | --- | ---: | --- |
@@ -35,6 +36,18 @@ wrong test result as release blockers regardless of the total.
 | Storage | 10/15 | The [disk tests](../crates/litze-store/tests/disk.rs) stopped a process at all 29 write boundaries. Every acknowledged record survived. A fresh handle rebuilt the index from the records. Garbage collection remains open. |
 | Synchronization | 15/15 | The [TCP tests](../crates/litze-sync/tests/network.rs) reconnected two writers to a third store in both orders. Interrupted uploads and downloads resumed with only missing records. After a lost reply and server restart, one release remained with the original evidence and both drafts. |
 | Mounted workspaces | 15/15 | The [Linux tests](../crates/litze-mount/tests/client.rs) read the pinned version after the origin changed, retained a private edit through eviction and remount, and returned distinct errors for missing content and deletion. |
+| Verification and delivery | 15/15 | A local run and an SSH worker returned identical files. Stale and untrusted results failed. A [restarted rollout](delivery.md) promoted the bytes that passed. |
+
+## How we tested verification and delivery
+
+Each experiment earns five points. The [guide](delivery.md) includes
+the commands and timing results.
+
+| Experiment | Observation |
+| --- | --- |
+| Run one plan in two places | The [OpenSSH test](../crates/litze-ci/tests/loopback.sh) matched plan and artifact IDs for a file check and a rootless Podman build. Both processes ran on one machine. |
+| Reject stale or untrusted results | The [CLI tests](../crates/litze-ci/tests/coordinator.rs) rejected a changed recipe, a different worker and a visitor’s proposed result. A local preview gave no authority to deploy. |
+| Recover the tested file | The [delivery tests](../crates/litze-ci/src/delivery/tests.rs) stopped a process at two points during setup and ten during rollout. Retries recovered the expected bytes. The SSH test promoted twice after disconnecting the worker and source. |
 
 ## How we tested mounted workspaces
 
@@ -67,4 +80,4 @@ position and measurements for small stores.
 
 The [local recovery tests](storage.md) stop processes. Only the simulator
 discards unsynced state. All other areas have zero points. We have yet to
-test independent machines, outside contributors or large histories.
+test independent machines, hostile code or large histories.
