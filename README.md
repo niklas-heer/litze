@@ -129,18 +129,34 @@ cargo run --locked -p litze-sync --example offline
 The [sync guide](docs/sync.md) shows how to connect over SSH. **Both peers
 can read every draft and supply releases.** Give private work its own store.
 
+## Give each agent a directory
+
+On Linux, two agents can [mount the same snapshot](docs/mount.md) in
+separate directories. Alice opens a file and starts editing. Bob gets the
+original bytes from their shared cache. Neither agent sees the other’s
+edits until they choose to share a revision.
+
+You can list the entire snapshot without downloading a single file.
+Prefetch the files you’ll need offline. If you miss one, a read reports
+that the network is down. The file stays in the listing.
+
+To run the two-agent tests on Linux with `/dev/fuse` and `fusermount3`,
+use `mise run mount-test`.
+
 ## Scope
 
-Workspaces share memory inside one process and provide no security isolation.
+The core library shares snapshots in memory. Give agents separate OS accounts
+if you need to restrict access to their work.
 Litze compares whole files. The optional `litze-store` crate targets trusted
 local directories on Linux and macOS. The `litze` CLI remains stateless.
 The separate `litze-sync` command exchanges whole stores while writers
-are idle. There’s no mounted filesystem, policy language or distributed
-test runner yet.
+are idle. The Linux mount supports regular files and implicit directories.
+It buffers whole files. There’s no policy language or distributed test
+runner yet.
 
 The [prototype scorecard](docs/scorecard.md) and [benchmarks](docs/performance.md)
 cover in-memory work. The [design proposal](docs/vision.md) describes
-shared components and on-demand files. A separate [set of experiments](docs/distributed-scorecard.md)
+shared components and remote checks. A separate [set of experiments](docs/distributed-scorecard.md)
 covers the work needed before a team can depend on a server.
 
 ## Development
@@ -163,5 +179,7 @@ and retained memory. Run `mise run verification-cost` to time diagnosis
 and the steps from private edits to an accepted snapshot. Use
 `mise run storage-cost` to measure local writes and recovery. Run
 `mise run sync-cost` to measure a small TCP exchange on one machine.
+Use `mise run mount-cost` for the workspace API and `mise run fuse-cost`
+for reads through a pair of Linux mounts.
 
 [MIT license](LICENSE)

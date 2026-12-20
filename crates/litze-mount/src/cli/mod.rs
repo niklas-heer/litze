@@ -1,0 +1,189 @@
+mod remote;
+
+use std::{
+    collections::BTreeMap,
+    error::Error,
+    fs,
+    io::{self, Write},
+    path::Path,
+};
+
+use litze::Snapshot;
+use litze_mount::{Cache, Directory, Manifest, Workspace};
+use litze_store::{Disk, Store};
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+const HELP: &str = "litze-mount uses existing, separate directories for the store, origin, private state and shared cache.
+
+  litze-mount import STORE ORIGIN FILE...     Save named relative files as a snapshot
+  litze-mount export STORE ORIGIN TREE        Export a saved snapshot for lazy reads
+  litze-mount pin STATE CACHE ORIGIN TREE     Start a private workspace
+  litze-mount mount STATE CACHE ORIGIN DIR    Mount on an empty directory (Linux)
+  litze-mount status STATE CACHE              List private, cached and missing files
+  litze-mount cat STATE CACHE ORIGIN FILE     Read one file
+  litze-mount prefetch STATE CACHE ORIGIN [FILE]
+  litze-mount evict CACHE BLOB                Discard one shared clean blob
+  litze-mount checkpoint STATE CACHE STORE NAME
+
+For reads, ORIGIN is a directory, ssh://host/absolute/path or - for offline.
+Unmount with fusermount3 -u DIR before reopening the same state.
+Only use trusted origins. The origin exposes every file you export.";
+
+fn separate(paths: &[&str]) -> Result<()> {
+    let mut roots = Vec::new();
+    for path in paths {
+        let root = fs::canonicalize(path)?;
+        if !root.is_dir() {
+            return Err(format!("{path} must be a directory").into());
+        }
+        for other in &roots {
+            if root.starts_with(other) || Path::new(other).starts_with(&root) {
+                return Err("use separate, non-nested directories".into());
+            }
+        }
+        roots.push(root);
+    }
+    Ok(())
+}
+
+fn open(state: &str, cache: &str, origin: &str, extra: Option<&str>) -> Result<Workspace> {
+    let mut paths = vec![state, cache];
+    if origin != "-" && !origin.starts_with("ssh://") {
+        paths.push(origin);
+    }
+    paths.extend(extra);
+    separate(&paths)?;
+    Ok(Workspace::open(
+        Path::new(state),
+        Cache::open(Path::new(cache))?,
+        remote::source(origin)?,
+    )?)
+}
+
+fn import(files: &[String]) -> Result<Snapshot> {
+    let mut contents = BTreeMap::new();
+    for path in files {
+        if path.split('/').any(|p| matches!(p, "" | "." | ".."))
+            || Path::new(path)
+                .ancestors()
+                .filter(|p| !p.as_os_str().is_empty())
+                .any(Path::is_symlink)
+            || !fs::metadata(path)?.is_file()
+        {
+            return Err(
+                format!("expected a relative regular file without symlinks: {path}").into(),
+            );
+        }
+        contents.insert(path.as_str(), fs::read(path)?);
+    }
+    let snapshot = Snapshot::new(contents);
+    Manifest::from_snapshot(&snapshot)?;
+    Ok(snapshot)
+}
+
+fn status(state: &str, cache: &str) -> Result<()> {
+    let view = open(state, cache, "-", None)?;
+    let shared = Cache::open(Path::new(cache))?;
+    println!("Tree {}", view.manifest().tree);
+    for (path, edit) in view.edits() {
+        let label = if edit.is_some() { "private" } else { "deleted" };
+        println!("{label} {path}");
+    }
+    for (path, entry) in &view.manifest().files {
+        if !view.edits().contains_key(path) {
+            let label = match shared.read(entry, None) {
+                Ok(_) => "cached",
+                Err(e) if e.kind() == io::ErrorKind::NotConnected => "missing",
+                Err(e) if e.kind() == io::ErrorKind::InvalidData => "corrupt",
+                Err(e) => return Err(e.into()),
+            };
+            println!("{label} {path} {}", entry.blob);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn mount(state: &str, cache: &str, origin: &str, dir: &str) -> Result<()> {
+    if fs::read_dir(dir)?.next().transpose()?.is_some() {
+        return Err("mount directory must be empty".into());
+    }
+    let view = open(state, cache, origin, Some(dir))?;
+    litze_mount::mount(view, Path::new(dir))?;
+    Ok(())
+}
+
+pub(super) fn run(args: &[String]) -> Result<()> {
+    match args {
+        [cmd] if cmd == "--help" || cmd == "-h" => println!("{HELP}"),
+        [cmd, store, origin, files @ ..] if cmd == "import" && !files.is_empty() => {
+            separate(&[store, origin])?;
+            let base = import(files)?;
+            let id = Store::new(Disk::open(store)?).put_snapshot(&base)?;
+            Directory::open(Path::new(origin))?.publish(&base)?;
+            println!("{id}");
+        }
+        [cmd, store, origin, tree] if cmd == "export" => {
+            separate(&[store, origin])?;
+            let base = Store::new(Disk::open(store)?).snapshot(tree.parse()?)?;
+            println!(
+                "{}",
+                Directory::open(Path::new(origin))?.publish(&base)?.tree
+            );
+        }
+        [cmd, origin, kind, id] if cmd == "serve" => return remote::serve(origin, kind, id),
+        [cmd, state, cache, origin, tree] if cmd == "pin" => {
+            if origin == "-" {
+                return Err("pinning requires an origin".into());
+            }
+            if origin.starts_with("ssh://") {
+                separate(&[state, cache])?;
+            } else {
+                separate(&[state, cache, origin])?;
+            }
+            let source = remote::source(origin)?.ok_or("pinning requires an origin")?;
+            let manifest = source.manifest(tree.parse()?)?;
+            Workspace::create(
+                Path::new(state),
+                manifest,
+                Cache::open(Path::new(cache))?,
+                Some(source),
+            )?;
+            println!("Pinned {tree}");
+        }
+        #[cfg(target_os = "linux")]
+        [cmd, state, cache, origin, dir] if cmd == "mount" => {
+            return mount(state, cache, origin, dir);
+        }
+        [cmd, state, cache] if cmd == "status" => return status(state, cache),
+        [cmd, state, cache, origin, path] if cmd == "cat" => {
+            io::stdout()
+                .lock()
+                .write_all(&open(state, cache, origin, None)?.read(path)?)?;
+        }
+        [cmd, state, cache, origin, paths @ ..] if cmd == "prefetch" && paths.len() <= 1 => {
+            let view = open(state, cache, origin, None)?;
+            let files = if paths.is_empty() {
+                view.paths()
+            } else {
+                paths.to_vec()
+            };
+            for path in &files {
+                view.read(path)?;
+            }
+            println!("Available offline now: {} files", files.len());
+        }
+        [cmd, cache, id] if cmd == "evict" => {
+            Cache::open(Path::new(cache))?.evict(id.parse()?)?;
+        }
+        [cmd, state, cache, store, name] if cmd == "checkpoint" => {
+            let view = open(state, cache, "-", Some(store))?;
+            let mut store = Store::new(Disk::open(store)?);
+            let change = view.checkpoint(&store.snapshot(view.manifest().tree)?, name)?;
+            println!("{}", store.put_revision(&change)?);
+        }
+        _ => return Err(HELP.into()),
+    }
+    Ok(())
+}

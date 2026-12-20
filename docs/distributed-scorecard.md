@@ -1,9 +1,9 @@
 # How we’ll assess a distributed Litze
 
-**40/100 on 20 December 2026.** Eight experiments pass on one machine.
-Two offline writers can reconnect in either order. If the server stops
-before the reply arrives, retrying finds the original release. The
-[in-memory score](scorecard.md) stays separate.
+**55/100 on 20 December 2026.** Eleven experiments pass on one machine.
+Two agents can mount the same snapshot on Linux, share downloaded files
+and keep separate edits. After reconnecting, they can exchange saved
+revisions in either order. The [in-memory score](scorecard.md) stays separate.
 
 Give each of the following experiments five points once a repeatable test
 or recorded measurement demonstrates it. A feature description earns no
@@ -27,13 +27,27 @@ reproduction you can find.
 Treat lost work, unauthorized access, duplicate releases and accepting the
 wrong test result as release blockers regardless of the total.
 
-## Evidence for the first 40 points
+## Evidence for the first 55 points
 
 | Area | Earned | What we observed |
 | --- | ---: | --- |
 | Simulation | 15/15 | A missing directory sync in a disposable copy lost a snapshot at seed 14, step count 1. Replaying it reproduced the failure. The [model](../crates/litze-store/tests/simulation/harness.rs) checked 100,000 actions across 1,000 seeds. The [replay test](../crates/litze-store/tests/simulation/replay.rs) matched the simulator’s exact calls and lost reply against a real disk writer in a child process. |
 | Storage | 10/15 | The [disk tests](../crates/litze-store/tests/disk.rs) stopped a process at all 29 write boundaries. Every acknowledged record survived. A fresh handle rebuilt the index from the records. Garbage collection remains open. |
 | Synchronization | 15/15 | The [TCP tests](../crates/litze-sync/tests/network.rs) reconnected two writers to a third store in both orders. Interrupted uploads and downloads resumed with only missing records. After a lost reply and server restart, one release remained with the original evidence and both drafts. |
+| Mounted workspaces | 15/15 | The [Linux tests](../crates/litze-mount/tests/client.rs) read the pinned version after the origin changed, retained a private edit through eviction and remount, and returned distinct errors for missing content and deletion. |
+
+## How we tested mounted workspaces
+
+Run `mise run mount-test` on Linux with FUSE. Each experiment earns five points.
+
+| Experiment | Observation |
+| --- | --- |
+| Pin the listing and the read | Listing and checking file size fetched no blobs. The origin published a different tree before the first read. Both mounts read the original bytes. |
+| Evict a clean copy | Alice replaced and rewrote a file. Bob edited and shortened his own copy. After eviction and an offline remount, each still saw only their own edit. |
+| Tell an offline miss from deletion | An uncached file still had a visible size. Reading it returned `ENETDOWN`. A file Alice deleted returned `ENOENT`. |
+
+The [guide](mount.md) covers the separate Rust API and kernel measurements.
+Both use a small local origin. No scale points come from those timings.
 
 ## How we tested synchronization
 

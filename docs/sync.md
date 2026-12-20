@@ -74,7 +74,7 @@ read and write. The caller handles authentication, privacy and timeouts.
 [Protocol version 1](../crates/litze-sync/src/protocol.rs) allows 256 MiB
 per encoded record, including an entire base snapshot, and 1,048,576 keys
 in the combined inventory. It sends full inventories in frames of at most
-64 KiB. It has no project filters, background updates or on-demand reads.
+64 KiB. For on-demand reads of individual files, use a [mounted workspace](mount.md).
 
 ## What we tested
 

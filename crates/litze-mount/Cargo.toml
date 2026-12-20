@@ -1,0 +1,22 @@
+[package]
+name = "litze-mount"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Pinned, writable Litze workspaces with on-demand reads"
+license = "MIT"
+publish = false
+
+[dependencies]
+litze = { path = "../.." }
+litze-store = { path = "../litze-store" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+nix = { version = "0.29.0", features = ["fs"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+fuser = { version = "0.16.0", default-features = false, features = ["abi-7-31"] }
+libc = "0.2"
+
+[lints]
+workspace = true

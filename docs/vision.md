@@ -11,8 +11,8 @@ tested. Share the failure with the agent, keep one useful edit or discard
 the experiment. Nobody has to put their work back.
 
 That’s the experience we want. The [prototype](../README.md) handles
-in-memory workspaces, whole-file conflicts, checks, [local recovery](storage.md)
-and [sync between trusted stores](sync.md).
+in-memory workspaces, whole-file conflicts, checks, [local recovery](storage.md),
+[sync between trusted stores](sync.md) and [Linux mounts](mount.md).
 The rest of this page describes a possible design. It assumes no Git repository or protocol.
 
 ## Browse everything you can use
@@ -33,6 +33,10 @@ or make an independent copy. Choose **Try in consumers** to run a draft
 library fix against both projects before either adopts it.
 
 ## Open files on demand
+
+The [Linux prototype](mount.md) pins a complete list of names and fetches
+file contents on the first read. You can try it today with a local directory
+or SSH. We want the same experience across the project catalog.
 
 Your editor sees ordinary files through a virtual filesystem. An agent
 can ask the Rust library about a component directly. Both read from the
@@ -94,7 +98,7 @@ diagnosis with all 256 ways a check can behave across three changes. The
 directory and a real one. The [sync tests](sync.md) reconnect offline
 writers and restart a server on one machine. The remaining
 [distributed experiments](distributed-scorecard.md) include remote checks
-and access to files on demand.
+and extension policies.
 
 The bigger question is how much attention this saves. Give teams the same
 failure with ten concurrent changes. Measure the time to identify the

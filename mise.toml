@@ -47,3 +47,15 @@ run = "cargo run --locked --quiet -p litze-sync --example offline"
 [tasks.sync-cost]
 description = "Measure loopback transfer latency and bytes for three store states"
 run = "cargo run --locked --release -p litze-sync --example sync_cost"
+
+[tasks.mount-test]
+description = "Mount two private workspaces on Linux and verify the files after reconnecting"
+run = "cargo test --locked -p litze-mount --test client kernel_mount -- --ignored --nocapture"
+
+[tasks.mount-cost]
+description = "Measure local reads and writes through the Rust workspace API"
+run = "cargo run --locked --release -p litze-mount --example mount_cost"
+
+[tasks.fuse-cost]
+description = "Measure reads through two real Linux mounts"
+run = "cargo test --release --locked -p litze-mount --test client kernel_read_cost -- --ignored --nocapture"
