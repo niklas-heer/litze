@@ -1231,7 +1231,11 @@ pub struct CheckedCandidate<'a> {
 }
 
 impl EvidenceId {
-    fn derive(candidate: CandidateId, verdict: &Verdict) -> Self {
+    /// Identify a recorded verdict for a specific candidate. This lets a
+    /// reader check stored evidence for consistency. It neither authenticates
+    /// the check runner nor creates a [`CheckedCandidate`] for acceptance.
+    #[must_use]
+    pub fn from_verdict(candidate: CandidateId, verdict: &Verdict) -> Self {
         let mut encoder = Encoder::new(context::EVIDENCE);
         encoder
             .bytes(tag::CANDIDATE, candidate.as_bytes())
@@ -1266,7 +1270,7 @@ impl CheckedCandidate<'_> {
     /// verified it.
     #[must_use]
     pub fn evidence_id(&self) -> EvidenceId {
-        EvidenceId::derive(self.candidate.id, &self.verdict)
+        EvidenceId::from_verdict(self.candidate.id, &self.verdict)
     }
 
     /// Produce the tested snapshot only if at least one check ran and all

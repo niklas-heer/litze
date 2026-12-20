@@ -2,8 +2,8 @@
 
 **100/100 on 20 December 2026.** The in-memory prototype earned 70/70
 for architecture and correctness and 30/30 for performance. A separate
-[distributed scorecard](distributed-scorecard.md) covers the proposed
-server, storage and synchronization work.
+[distributed scorecard](distributed-scorecard.md) tracks local storage and
+the proposed network experiments.
 
 Litze can now find a pair of changes that fail together and show which
 edits you can still keep. In the retry example, you can
@@ -72,7 +72,7 @@ takes no replacement input. Callers can still preview unverified files
 with `materialize`. An ID tells you what result a caller recorded. It
 cannot prove who ran a test or what code executed.
 
-The next [distributed experiment](distributed-scorecard.md) asks what
+This score covers work in memory. The [distributed experiments](distributed-scorecard.md)
+track [local recovery](storage.md) separately. We still need to test what
 happens when two offline agents reconnect and a server crashes during
-publication. Storage, synchronization, access control, distributed checks
-and human time savings remain unscored.
+publication.

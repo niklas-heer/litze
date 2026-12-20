@@ -7,8 +7,8 @@
 Try your edits with a coding agent’s latest fix. Litze lets you test
 them together before you merge, while both of you keep working.
 
-Litze is an experimental Rust library. It runs in memory and needs no Git
-installation.
+Litze is an experimental Rust library. You can try changes in memory or
+save drafts and checked releases on local disk. Neither requires Git.
 
 ## Why did the warehouse ship the same order twice?
 
@@ -95,14 +95,33 @@ up to nine seconds. The two entries in `largest_passing` show you can
 keep the docs with either change. Try a budget of three and check
 `untested` to see how much of the search remains.
 
+## What if Litze loses the reply?
+
+Tracing wants to identify a shipment by request ID. Delivery wants the
+order ID so that a retry still means one box. You choose Delivery and
+publish the checked result. Then the process stops before you see a reply.
+
+Run the [recovery example](crates/litze-store/examples/recover.rs) to
+discard that reply, reopen the store and repeat the request.
+
+```sh
+cargo run --locked -p litze-store --example recover
+```
+
+You get one release. Both drafts are still readable, and the saved check
+result belongs to the combination you chose. The [local store](docs/storage.md)
+also has tests that stop a real process during each step of the write.
+
 ## Scope
 
 Workspaces share memory inside one process and provide no security isolation.
-Litze compares whole files. It has no persistent history, mounted filesystem,
-remote sync, policy language or distributed test runner yet.
+Litze compares whole files. The optional `litze-store` crate targets trusted
+local directories on Linux and macOS. The CLI remains stateless. There’s
+no mounted filesystem, remote sync, policy language or distributed test
+runner yet.
 
 The [prototype scorecard](docs/scorecard.md) and [benchmarks](docs/performance.md)
-cover the current library. The [design proposal](docs/vision.md) describes
+cover in-memory work. The [design proposal](docs/vision.md) describes
 shared components and on-demand files. A separate [set of experiments](docs/distributed-scorecard.md)
 covers the work needed before a team can depend on a server.
 
@@ -110,17 +129,19 @@ covers the work needed before a team can depend on a server.
 
 ```sh
 cargo fmt --all -- --check
-cargo check --locked --all-targets --all-features
-cargo clippy --locked --all-targets --all-features -- -D warnings
-cargo test --locked --all-features
+cargo check --workspace --locked --all-targets --all-features
+cargo clippy --workspace --locked --all-targets --all-features -- -D warnings
+cargo test --workspace --locked --all-features
 cargo run --locked --quiet -- demo
 cargo run --locked --quiet --example warehouse
+cargo run --locked --quiet -p litze-store --example recover
 ```
 
 With [mise](https://mise.jdx.dev/), run `mise install` and `mise run check`
 for those same steps. Run `mise run ci` with a container engine for the
 Linux Dagger job. Use `mise run score` on Linux to measure composition
 and retained memory. Run `mise run verification-cost` to time diagnosis
-and the steps from private edits to an accepted snapshot.
+and the steps from private edits to an accepted snapshot. Use
+`mise run storage-cost` to measure local writes and recovery.
 
 [MIT license](LICENSE)

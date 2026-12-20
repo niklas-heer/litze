@@ -15,11 +15,12 @@ run = "dagger call ci"
 description = "Check formatting, compilation, strict lints, and CLI tests"
 run = [
   "cargo fmt --all -- --check",
-  "cargo check --locked --all-targets --all-features",
-  "cargo clippy --locked --all-targets --all-features -- -D warnings",
-  "cargo test --locked --all-features",
+  "cargo check --workspace --locked --all-targets --all-features",
+  "cargo clippy --workspace --locked --all-targets --all-features -- -D warnings",
+  "cargo test --workspace --locked --all-features",
   "cargo run --locked --quiet -- demo",
   "cargo run --locked --quiet --example warehouse",
+  "cargo run --locked --quiet -p litze-store --example recover",
 ]
 
 [tasks.score]
@@ -29,3 +30,11 @@ run = "cargo run --locked --release --example score"
 [tasks.verification-cost]
 description = "Time diagnosis, freezing, checking and accepting a candidate"
 run = "cargo run --locked --release --example verification_cost"
+
+[tasks.recover]
+description = "Retry a local release after losing its reply"
+run = "cargo run --locked --quiet -p litze-store --example recover"
+
+[tasks.storage-cost]
+description = "Measure local record writes, publication, retries and recovery"
+run = "cargo run --locked --release -p litze-store --example storage_cost"

@@ -1,9 +1,9 @@
 # How we’ll assess a distributed Litze
 
-**Proposed, unscored.** The [prototype scorecard](scorecard.md) covers work
-inside one process. A server introduces a different question. Can you trust
-the files you read and the changes you publish when a machine goes offline
-halfway through?
+**30/100 on 20 December 2026.** The first six experiments pass on one
+machine. Litze can recover a local release when the process stops before
+the caller gets a reply. We have yet to test clients reconnecting to a
+server. The [in-memory score](scorecard.md) stays separate.
 
 Give each of the following experiments five points once a repeatable test
 or recorded measurement demonstrates it. A feature description earns no
@@ -27,7 +27,20 @@ reproduction you can find.
 Treat lost work, unauthorized access, duplicate releases and accepting the
 wrong test result as release blockers regardless of the total.
 
-## First experiment
+## Evidence for the first 30 points
+
+| Area | Earned | What we observed |
+| --- | ---: | --- |
+| Simulation | 15/15 | A missing directory sync in a disposable copy lost a snapshot at seed 14, step count 1. Replaying it reproduced the failure. The [model](../crates/litze-store/tests/simulation/harness.rs) checked 100,000 actions across 1,000 seeds. The simulator and the disk driver both reproduced a lost publication reply. |
+| Storage | 10/15 | The [disk tests](../crates/litze-store/tests/disk.rs) stopped a process at all 29 write boundaries. Every acknowledged record survived. A fresh handle rebuilt the index from the records. Garbage collection remains open. |
+| Synchronization | 5/15 | After the last directory sync, the writer exited without replying. Retrying locally returned the original release once, with both drafts and the recorded decision intact. Transfer and reconnection remain open. |
+
+The [test commands and measurements](storage.md) describe the filesystem
+assumptions and the failure model. The real driver tests stop processes.
+Only the simulator discards unsynced state. No scale points come from the
+small local benchmark. All other areas have zero points.
+
+## First client and server experiment
 
 Have two agents edit the same file offline. Reconnect them and let a reviewer
 choose one version. Stop the server after it records the release but before

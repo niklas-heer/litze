@@ -9,6 +9,7 @@ type LitzeCi {
     "!rust-toolchain.toml",
     "!mise.toml",
     "!src",
+    "!crates",
     "!tests",
     "!examples",
   ])

@@ -11,8 +11,8 @@ tested. Share the failure with the agent, keep one useful edit or discard
 the experiment. Nobody has to put their work back.
 
 That’s the experience we want. The [prototype](../README.md) handles
-in-memory workspaces, whole-file conflicts and checks. The rest of this
-page describes a possible design. It assumes no Git repository or protocol.
+in-memory workspaces, whole-file conflicts, checks and [local recovery](storage.md).
+The rest of this page describes a possible design. It assumes no Git repository or protocol.
 
 ## Browse everything you can use
 
@@ -89,8 +89,9 @@ The [composition tests](../tests/compose.rs) try every delivery order of
 six changes. The [model tests](../tests/model.rs) also replay two decisions
 in both orders and follow files through repeated moves. They compare
 diagnosis with all 256 ways a check can behave across three changes. The
-[distributed experiments](distributed-scorecard.md) still need storage
-and network drivers that we can exercise in a simulator.
+[local store](storage.md) runs its write protocol against a simulated
+directory and a real one. The remaining [distributed experiments](distributed-scorecard.md)
+need a network and independent machines.
 
 The bigger question is how much attention this saves. Give teams the same
 failure with ten concurrent changes. Measure the time to identify the
