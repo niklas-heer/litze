@@ -26,6 +26,7 @@ const HELP: &str = "Verify a candidate once and promote the tested bytes.
   litze-ci promote POLICY TICKET   Activate that ticket without rebuilding
   litze-ci current TARGET          Print the active ticket or null
   litze-ci cat TARGET              Write the active artifact to stdout
+  litze-ci version                 Show the version
 
 JOB selects a base, revisions, decisions and recipe. POLICY is a separate
 operator file naming a plan, worker, target and previous ticket (or empty).
@@ -236,6 +237,10 @@ fn stage(store: &str, job: &str, path: &str) -> Result<()> {
 
 fn cli(args: &[String]) -> Result<()> {
     match args {
+        [cmd] if matches!(cmd.as_str(), "version" | "-V" | "--version") => {
+            println!("litze-ci {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
         [cmd] if cmd == "worker" => Ok(serve(io::stdin().lock(), io::stdout().lock())?),
         [cmd] if cmd == "--help" || cmd == "-h" => {
             println!("{HELP}");

@@ -1,7 +1,6 @@
 # Release readiness
 
-You can try Litze from source today. The first release to consider
-is a **developer preview** of the Rust library and the `litze` command.
+You can try Litze from source today. The proposed first release is a **developer preview** of the Rust library and the `litze` command.
 The version in the manifest is `0.1.0`. There’s no published package or
 release tag yet. Keep your project in its existing version control system
 and try Litze on copies of your changes.
@@ -27,6 +26,13 @@ without installing it, run `cargo run --locked -- demo` in the checkout.
 Save the commit printed by `git rev-parse HEAD`. Different builds can
 print the same version. Use the same commit when you compare results
 or share a store. There’s no migration guarantee for saved drafts yet.
+
+The other commands install separately. From the same checkout, use
+`cargo install --locked --path crates/litze-sync`, replacing `litze-sync`
+with `litze-mount` or `litze-ci` as needed. Each command accepts
+`--version`. The workspace requires Rust 1.97 or newer with Morrow
+enabled. On Rust 1.85, add `--no-default-features` to install `litze-ci`
+without Morrow.
 
 ## What you can evaluate
 

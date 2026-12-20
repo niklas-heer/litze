@@ -58,6 +58,22 @@ complete records it already saved. The next exchange starts any interrupted
 record from the beginning. You can see one new draft before the rest of
 the exchange finishes. Litze never exposes half a draft.
 
+## Find a draft after sync
+
+`litze-sync status ./http-client` prints counts and release IDs. To
+find the full revision IDs for a [verification job](delivery.md),
+request the inventory as JSON. With `jq`, print one revision ID per line.
+
+```sh
+litze-sync status --json ./http-client | jq -r '.revisions[]'
+```
+
+The version 1 response has a numeric `version` and four sorted arrays of
+IDs. They are `snapshots` (trees), `revisions` (drafts), `decisions`
+(conflict choices) and `releases` (checked candidates). Status validates
+the whole local store first. A damaged record causes a nonzero exit
+and no JSON output. Status doesn’t contact the other machine.
+
 ## What success means
 
 1. Each side checks every record and syncs its directory. Only then does

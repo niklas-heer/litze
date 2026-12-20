@@ -6,6 +6,9 @@ rust-version = "1.85"
 description = "Durable local storage for Litze revisions and verified releases."
 license = "MIT"
 publish = false
+repository = "https://github.com/niklas-heer/litze"
+homepage = "https://litze.nheer.io"
+documentation = "https://litze.nheer.io/docs/"
 
 [dependencies]
 nix = { version = "0.29.0", features = ["fs"] }

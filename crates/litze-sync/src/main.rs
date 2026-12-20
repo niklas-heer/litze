@@ -13,10 +13,11 @@ use litze_sync::{Stats, serve, sync};
 const HELP: &str = "litze-sync exchanges ALL drafts, decisions and releases in both stores.
 Use dedicated, trusted directories. Stop other writers during the exchange.
 
-  litze-sync status DIR
+  litze-sync status [--json] DIR
   litze-sync local DIR PEER_DIR
   litze-sync ssh DIR HOST PEER_DIR
   litze-sync serve DIR              (one binary session on stdin/stdout)
+  litze-sync version
 
 SSH uses your configured host or user@host and runs litze-sync on the peer.
 Both directories must exist. Retry the same command after an interruption.";
@@ -94,7 +95,25 @@ fn run(args: &[String]) -> Result<()> {
             println!("{HELP}");
             return Ok(());
         }
-        [cmd, dir] if cmd == "status" => {
+        [cmd] if matches!(cmd.as_str(), "version" | "-V" | "--version") => {
+            println!("litze-sync {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        [cmd, flag, dir] if cmd == "status" && flag == "--json" => {
+            // Validate the whole store before writing, so a corrupt store
+            // prints nothing to stdout.
+            let index = open(dir)?.rebuild()?;
+            // Keep the documented key order: version first, then each list.
+            println!(
+                "{{\"version\":1,\"snapshots\":{},\"revisions\":{},\"decisions\":{},\"releases\":{}}}",
+                serde_json::to_string(&index.snapshots)?,
+                serde_json::to_string(&index.revisions)?,
+                serde_json::to_string(&index.decisions)?,
+                serde_json::to_string(&index.releases)?,
+            );
+            return Ok(());
+        }
+        [cmd, dir] if cmd == "status" && dir != "--json" => {
             let index = open(dir)?.rebuild()?;
             println!(
                 "Snapshots {} | Revisions {} | Decisions {} | Releases {}",

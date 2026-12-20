@@ -7,6 +7,9 @@ rust-version = "1.85"
 description = "Verify Litze candidates locally or over SSH and promote the tested bytes"
 license = "MIT"
 publish = false
+repository = "https://github.com/niklas-heer/litze"
+homepage = "https://litze.nheer.io"
+documentation = "https://litze.nheer.io/docs/"
 
 [features]
 default = ["morrow"]

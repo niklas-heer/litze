@@ -6,16 +6,17 @@ rust-version = "1.85"
 description = "Synchronize trusted Litze stores over a bidirectional stream."
 license = "MIT"
 publish = false
+repository = "https://github.com/niklas-heer/litze"
+homepage = "https://litze.nheer.io"
+documentation = "https://litze.nheer.io/docs/"
 
 [dependencies]
 litze = { path = "../.." }
 litze-store = { path = "../litze-store" }
+serde_json = "1.0.157"
 
 [lints]
 workspace = true
-
-[dev-dependencies]
-serde_json = "1.0.157"
 
 [[example]]
 name = "scale_sync"

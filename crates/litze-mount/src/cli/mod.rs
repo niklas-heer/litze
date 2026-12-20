@@ -20,7 +20,7 @@ const HELP: &str = "litze-mount uses existing, separate directories for the stor
   litze-mount import STORE ORIGIN FILE...     Save named relative files as a snapshot
   litze-mount export STORE ORIGIN TREE        Export a saved snapshot for lazy reads
   litze-mount pin STATE CACHE ORIGIN TREE     Start a private workspace
-  litze-mount mount STATE CACHE ORIGIN DIR    Mount on an empty directory (Linux)
+  litze-mount mount STATE CACHE ORIGIN DIR    Mount on an empty directory (Linux only)
   litze-mount status STATE CACHE              List private, cached and missing files
   litze-mount cat STATE CACHE ORIGIN FILE     Read one file
   litze-mount prefetch STATE CACHE ORIGIN [FILE]
@@ -30,9 +30,10 @@ const HELP: &str = "litze-mount uses existing, separate directories for the stor
   litze-mount unhold STATE CACHE STORE REVISION Release this workspace's hold
   litze-mount held STATE CACHE STORE            List held revisions
   litze-mount gc STORE [--apply] REVISION...    Preview or delete unheld drafts
+  litze-mount version                         Show the version
 
 For reads, ORIGIN is a directory, ssh://host/absolute/path or - for offline.
-Unmount with fusermount3 -u DIR before reopening the same state.
+On Linux, unmount with fusermount3 -u DIR before reopening the same state.
 Only use trusted origins. The origin exposes every file you export.
 Checkpoints stay held until unhold. gc only previews unless --apply.";
 
@@ -151,6 +152,9 @@ fn mount(state: &str, cache: &str, origin: &str, dir: &str) -> Result<()> {
 pub(super) fn run(args: &[String]) -> Result<()> {
     match args {
         [cmd] if cmd == "--help" || cmd == "-h" => println!("{HELP}"),
+        [cmd] if matches!(cmd.as_str(), "version" | "-V" | "--version") => {
+            println!("litze-mount {}", env!("CARGO_PKG_VERSION"));
+        }
         [cmd, store, origin, files @ ..] if cmd == "import" && !files.is_empty() => {
             separate(&[store, origin])?;
             let base = import(files)?;
@@ -190,6 +194,8 @@ pub(super) fn run(args: &[String]) -> Result<()> {
         [cmd, state, cache, origin, dir] if cmd == "mount" => {
             return mount(state, cache, origin, dir);
         }
+        #[cfg(not(target_os = "linux"))]
+        [cmd, ..] if cmd == "mount" => return Err("mount is only available on Linux".into()),
         [cmd, state, cache] if cmd == "status" => return status(state, cache),
         [cmd, state, cache, origin, path] if cmd == "cat" => {
             io::stdout()

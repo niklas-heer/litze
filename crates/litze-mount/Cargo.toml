@@ -6,6 +6,9 @@ rust-version = "1.85"
 description = "Pinned, writable Litze workspaces with on-demand reads"
 license = "MIT"
 publish = false
+repository = "https://github.com/niklas-heer/litze"
+homepage = "https://litze.nheer.io"
+documentation = "https://litze.nheer.io/docs/"
 
 [dependencies]
 litze = { path = "../.." }

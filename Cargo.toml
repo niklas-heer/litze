@@ -6,6 +6,9 @@ rust-version = "1.85"
 description = "Combine parallel edits in memory and check the result against a shared snapshot."
 license = "MIT"
 publish = false
+repository = "https://github.com/niklas-heer/litze"
+homepage = "https://litze.nheer.io"
+documentation = "https://litze.nheer.io/docs/"
 
 [lib]
 name = "litze"
