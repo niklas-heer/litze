@@ -30,6 +30,26 @@ run = [
 description = "Measure composition time and retained memory on Linux"
 run = "cargo run --locked --release --example score"
 
+[tasks.scale]
+description = "Run the three Linux scale experiments three times each"
+run = """
+set -eu
+out="${CARGO_TARGET_DIR:-target}"
+cargo build --locked --release -p litze --target-dir "$out" --example scale_tree --example scale_agents --example scale_pair
+result=0
+for workload in tree agents pair; do
+  for run in 1 2 3; do
+    echo "$workload run $run" >&2
+    "$out/release/examples/scale_$workload" || {
+      status=$?
+      if [ "$status" -ne 2 ]; then exit "$status"; fi
+      result=2
+    }
+  done
+done
+exit "$result"
+"""
+
 [tasks.verification-cost]
 description = "Time diagnosis, freezing, checking and accepting a candidate"
 run = "cargo run --locked --release --example verification_cost"

@@ -15,6 +15,19 @@ path = "src/lib.rs"
 name = "litze"
 path = "src/main.rs"
 
+# Run the small correctness fixtures in cargo test. Full measurements are opt-in.
+[[example]]
+name = "scale_tree"
+test = true
+
+[[example]]
+name = "scale_agents"
+test = true
+
+[[example]]
+name = "scale_pair"
+test = true
+
 [lints]
 workspace = true
 
