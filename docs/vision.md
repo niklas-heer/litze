@@ -85,9 +85,12 @@ exits. Save the seed and event sequence so a failed run can be replayed.
 - Change a dependency during verification. The old result must stay attached
   to the old inputs.
 
-The [tests today](../tests/compose.rs) exhaust delivery orders for six
-changes in two scenarios. The storage and network experiments need real
-drivers and simulated versions of those drivers.
+The [composition tests](../tests/compose.rs) try every delivery order of
+six changes. The [model tests](../tests/model.rs) also replay two decisions
+in both orders and follow files through repeated moves. They compare
+diagnosis with all 256 ways a check can behave across three changes. The
+[distributed experiments](distributed-scorecard.md) still need storage
+and network drivers that we can exercise in a simulator.
 
 The bigger question is how much attention this saves. Give teams the same
 failure with ten concurrent changes. Measure the time to identify the

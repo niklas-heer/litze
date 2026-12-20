@@ -59,29 +59,52 @@ You choose which strands to bring together for a test.
 
 1. Create a `Snapshot` from paths and bytes. Call `fork` once per contributor.
 2. Write to each private workspace and call `change` to freeze its edits.
-3. Call `compose` with the changes you want to try. Identical writes agree.
-   If a path has competing edits, you get each contributor’s version.
+3. Call `compose` with the revisions you want to try. If one agent moves a
+   file and another edits it, the edit follows the file to its new path.
 4. Call `candidate.check(&[&rule])`. Inspect the result with `verdict()`.
    Calling `accept()` on that result produces the exact snapshot tested
    if at least one check ran and all passed.
 
-Run `cargo run -- demo` to see a [second example](src/main.rs) with a file conflict.
-The library uses only the Rust standard library. The caller chooses the rules.
+When two changes conflict, you can pick a side and reuse that decision
+while trying unrelated edits. If either participant submits a new revision,
+you have to decide again. A candidate’s ID includes the revisions you chose,
+so two candidates with identical files can have distinct histories.
+
+Each conflict has an ID, even when two conflicts share a path. You can
+usually pick a contributor with `Conflict::choose`. If one contributor
+has two files competing for the same path, use `choose_file` with the
+file ID. The [JSON interface](docs/cli.md#resolve-a-conflict) gives you
+the complete choices to send back.
+
+## Which changes broke the test?
+
+With ten edits there are 1,024 possible combinations. Give Litze a check and
+a budget. It tests selections of edits, including the base when the budget
+allows. An incomplete search tells you what remains unknown.
+
+Try the [agent CLI](docs/cli.md) on two changes to a retry policy and one
+to the docs. Each policy change fits a six-second deadline on its own.
+
+```sh
+cargo build --locked
+target/debug/litze example | target/debug/litze diagnose --budget 8 --json
+```
+
+Look at `minimal_failing`. Agents A and B together make the request take
+up to nine seconds. The two entries in `largest_passing` show you can
+keep the docs with either change. Try a budget of three and check
+`untested` to see how much of the search remains.
+
+## Scope
+
 Workspaces share memory inside one process and provide no security isolation.
+Litze compares whole files. It has no persistent history, mounted filesystem,
+remote sync, policy language or distributed test runner yet.
 
-## Where this could go
-
-With ten edits there are 1,024 possible combinations. We want Litze to
-find the smallest set that breaks a test. It should show which combinations
-passed and which it didn’t have time to check.
-
-[Read the design proposal](docs/vision.md) for shared components, on-demand
-files and running the same checks locally or on a remote worker.
-
-The [scorecard](docs/scorecard.md) records the gaps and the
-[measurements](docs/performance.md) cover clean composition and memory use.
-Litze compares whole files by path. It has no persistent history, mounted
-filesystem, remote sync, policy language or distributed test runner yet.
+The [prototype scorecard](docs/scorecard.md) and [benchmarks](docs/performance.md)
+cover the current library. The [design proposal](docs/vision.md) describes
+shared components and on-demand files. A separate [set of experiments](docs/distributed-scorecard.md)
+covers the work needed before a team can depend on a server.
 
 ## Development
 
@@ -96,6 +119,8 @@ cargo run --locked --quiet --example warehouse
 
 With [mise](https://mise.jdx.dev/), run `mise install` and `mise run check`
 for those same steps. Run `mise run ci` with a container engine for the
-Linux Dagger job. Use `mise run score` on Linux to repeat the measurements.
+Linux Dagger job. Use `mise run score` on Linux to measure composition
+and retained memory. Run `mise run verification-cost` to time diagnosis
+and the steps from private edits to an accepted snapshot.
 
 [MIT license](LICENSE)

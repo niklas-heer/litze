@@ -1,55 +1,78 @@
 # Litze prototype scorecard
 
-**74/100 on 20 December 2026.** The Rust library combines private edits quickly.
-It can tell you when two changes fail together. Given ten changes, you still
-have to find the failing pair yourself.
+**100/100 on 20 December 2026.** The in-memory prototype earned 70/70
+for architecture and correctness and 30/30 for performance. A separate
+[distributed scorecard](distributed-scorecard.md) covers the proposed
+server, storage and synchronization work.
 
-This is a review of the in-memory prototype. The architecture points come
-from tests and code review. The [performance points](performance.md) come
-from two local benchmarks. Neither measures how long a team takes to ship.
+Litze can now find a pair of changes that fail together and show which
+edits you can still keep. In the retry example, you can
+accept the docs with either policy change. If you have time for only
+three of the eight combinations, Litze tells you five remain unknown.
 
-## Architecture and correctness · 44/70
+The [original scorecard](https://github.com/niklas-heer/litze/blob/cfd6a09/docs/scorecard.md)
+gave Litze 74/100. The following tests cover the six missing capabilities
+under the same weights and thresholds.
 
-Each row gives equal weight to its listed capabilities.
-Only the demonstrated items earn points.
+## Architecture and correctness · 70/70
 
-| Area | Earned | Demonstrated | Missing |
-| --- | ---: | --- | --- |
-| Determinism, 5 points each | 10/15 | Same files and contributor order across all 720 permutations of six independent edits. Same conflict and all six sides across 720 competing orders. | A stable candidate ID that survives a restart and is independent of selection order. |
-| Identity and provenance, 4 points each | 12/20 | Immutable snapshots and frozen edits. Exact base comparison. Checked results bound to the candidate in memory. | File identity across renames. Durable revision identities that distinguish how identical files came about. |
-| Conflicts and diagnosis, 5 points each | 10/20 | Structured conflicts preserve all sides for competing writes, additions and deletions. The retry check rejects a clean combination that passes separately. | Reusable conflict decisions that expire when inputs change. Automatic search for failing and passing subsets within a check budget. |
-| Rust library and CLI, 3 points each | 12/15 | Core with no internal I/O or Git dependency. Typed composition errors. Strict lint and format checks. End-to-end CLI tests. | A tested machine-readable CLI format for agents. |
+| Area | Earlier | Current | What changed |
+| --- | ---: | ---: | --- |
+| Determinism, 5 points each | 10/15 | 15/15 | The same selection now has one ID across restarts and delivery orders. |
+| Identity and provenance, 4 points each | 12/20 | 20/20 | Files retain identity through moves. Revision IDs distinguish different ways to produce identical files. |
+| Conflicts and diagnosis, 5 points each | 10/20 | 20/20 | Decisions expire as participants change. A bounded search isolates failures and identifies the largest passing selections. |
+| Library and CLI, 3 points each | 12/15 | 15/15 | Agents can compose, verify, diagnose and explain conflicts using versioned JSON. |
 
-Run `mise run check`. The [composition tests](../tests/compose.rs) include both
-permutation experiments and a same-name edit after verification. The
-[CLI tests](../tests/cli.rs) cover the demonstration and command errors.
+### What the tests establish
+
+- [Composition](../tests/compose.rs) preserves private edits, checks the
+  base and keeps every side of a conflict. It tries all 720 orders of six
+  independent edits and all 720 orders of six competing edits.
+- [Identity](../tests/identity.rs) checks fixed ID examples, renames,
+  copies, record replay and changed inputs. [Decision tests](../tests/resolutions.rs)
+  show when a saved answer still applies after another agent joins.
+- [Model tests](../tests/model.rs) replay two choices in both orders
+  across 720 deliveries. They follow files through 216 rounds of moves
+  and edits, then check 3,200 steps of editing and record replay.
+  They compare the search with all 256 ways a check can pass or fail
+  across three changes. They also check all 1,024 ways five contributors
+  could conflict in pairs.
+- [Diagnosis](../tests/diagnosis.rs) tests broken bases, repairs,
+  conflicts, limits on check runs and incomplete searches. A minimal
+  failure has no smaller failing subset. A largest pass contains as many
+  changes as any passing selection. A search can return several ties.
+- [CLI tests](../tests/agent_cli.rs) start separate processes and compare
+  the resulting bytes. They exercise stale choices, wrong candidate IDs,
+  two conflicts at one path, a contributor with two competing files,
+  malformed input and budget limits.
+  The [text demo](../tests/cli.rs) keeps its original interface.
+
+The library does no filesystem, network or process I/O. It has no Git
+dependency. The CLI handles input and output. Run `mise run check` for
+formatting, strict Clippy, compilation, tests and both examples.
 
 ## Performance · 30/30
 
-Clean composition earns 15/15. On 10,000 files, the 95th percentile for
-500 edits was 0.100 ms. Retained memory earns 15/15. Keeping 100 workspaces
-and their frozen changes added 168 KiB, 0.15% of the growth from copying
-every file for each workspace. The comparison uses a deliberately simple
-baseline. It says nothing about Git performance.
+The [paired measurements](performance.md) earned 15/15 for composition
+and 15/15 for retained workspace memory. With 10,000 files and 500 edits,
+the median p95 was 0.159 ms. Keeping 100 workspaces and their revisions
+added 148 KiB, or 0.13% of the growth from copying every file each time.
+Freezing edits costs more now and the base takes more memory. Neither
+cost contributes to the score.
 
-These scores cover composition and retained workspace memory only.
-We have no measurements for automatic diagnosis, reclaiming temporary
-candidates, storage, network access or running user checks.
+## What this score lets us decide
 
-## Decision
+The original bar was 80 points. The four architecture rows require at
+least 10, 13, 13 and 10 points respectively. Each performance row needs 10.
+The build must pass, preserve conflicting inputs, work without Git and
+keep check results tied to their candidate.
 
-Keep experimenting. Our proposed bar for the next stage is 80 points,
-with at least 10, 13, 13 and 10 points in the four architecture rows and
-10 in each performance row. Require passing checks, no Git dependency,
-no lost conflict inputs and no reuse of results on other candidates.
-Identity and diagnosis both fall short.
+A `CheckedCandidate` holds the candidate it checked. Its `accept` method
+takes no replacement input. Callers can still preview unverified files
+with `materialize`. An ID tells you what result a caller recorded. It
+cannot prove who ran a test or what code executed.
 
-In memory, `CheckedCandidate` holds a reference to the exact candidate.
-Its `accept` method takes no replacement input. A caller can still build
-an unchecked preview with `materialize`. There is no shared publication
-service to enforce rules or validate saved results after a restart.
-
-The next experiment should add an unrelated documentation edit to the
-retry example. Test all eight selections, including the base. Can Litze
-isolate the two interacting changes and show which combinations still pass?
-Repeat with a smaller budget and report which combinations remain untested.
+The next [distributed experiment](distributed-scorecard.md) asks what
+happens when two offline agents reconnect and a server crashes during
+publication. Storage, synchronization, access control, distributed checks
+and human time savings remain unscored.
