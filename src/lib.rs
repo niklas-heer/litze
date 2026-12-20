@@ -154,15 +154,10 @@ impl Snapshot {
 
     fn from_stored(files: BTreeMap<Arc<str>, Stored>) -> Self {
         let mut content = Encoder::new(context::CONTENT);
-        let mut tree = Encoder::new(context::TREE);
         content.count(tag::COUNT, files.len());
-        tree.count(tag::COUNT, files.len());
         for (path, stored) in &files {
             content
                 .str(tag::PATH, path)
-                .bytes(tag::BLOB, stored.blob_id.as_bytes());
-            tree.str(tag::PATH, path)
-                .bytes(tag::FILE, stored.file.as_bytes())
                 .bytes(tag::BLOB, stored.blob_id.as_bytes());
         }
         let fingerprint = content.digest();
@@ -170,7 +165,11 @@ impl Snapshot {
         first.copy_from_slice(fingerprint.get(..8).unwrap_or(&[0; 8]));
         Self {
             id: SnapshotId(u64::from_le_bytes(first)),
-            tree: TreeId::from_bytes(tree.digest()),
+            tree: TreeId::from_entries(
+                files
+                    .iter()
+                    .map(|(path, stored)| (path.as_ref(), stored.file, stored.blob_id)),
+            ),
             files: Arc::new(files),
         }
     }

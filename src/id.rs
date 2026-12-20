@@ -245,6 +245,26 @@ pub(crate) mod tag {
     pub const NONE: u8 = 19;
 }
 
+impl TreeId {
+    /// Computes the tree identity from metadata alone, without reading blobs.
+    ///
+    /// Supply exactly one entry per file in ascending path order, as in a
+    /// snapshot. This encodes the supplied order and does no path validation.
+    #[must_use]
+    pub fn from_entries<'a>(
+        entries: impl ExactSizeIterator<Item = (&'a str, FileId, BlobId)>,
+    ) -> Self {
+        let mut tree = Encoder::new(context::TREE);
+        tree.count(tag::COUNT, entries.len());
+        for (path, file, blob) in entries {
+            tree.str(tag::PATH, path)
+                .bytes(tag::FILE, file.as_bytes())
+                .bytes(tag::BLOB, blob.as_bytes());
+        }
+        Self::from_bytes(tree.digest())
+    }
+}
+
 impl BlobId {
     /// The identity of `content`.
     #[must_use]
