@@ -131,6 +131,19 @@ pub enum Recipe {
 
 impl Recipe {
     fn validate(&self, snapshot: &Snapshot) -> io::Result<()> {
+        self.validate_shape()?;
+        if let Self::File { path, .. } = self {
+            if snapshot.read(path).is_none() {
+                return Err(invalid(format!(
+                    "file recipe path {path:?} does not exist in the candidate snapshot"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Check the recipe constraints that need no snapshot during offline replay.
+    pub(crate) fn validate_shape(&self) -> io::Result<()> {
         match self {
             Self::File {
                 path,
@@ -140,11 +153,6 @@ impl Recipe {
                 check_path(path).map_err(|reason| {
                     invalid(format!("file recipe path {path:?} is unsafe: {reason}"))
                 })?;
-                if snapshot.read(path).is_none() {
-                    return Err(invalid(format!(
-                        "file recipe path {path:?} does not exist in the candidate snapshot"
-                    )));
-                }
                 if contains.is_empty() && excludes.is_empty() {
                     return Err(invalid(
                         "file recipe needs at least one `contains` or `excludes` term",

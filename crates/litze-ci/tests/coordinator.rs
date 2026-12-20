@@ -278,3 +278,19 @@ fn failed_selection_creates_no_target_state() {
     save(dir, "ops/job", &job);
     assert_eq!(ok(dir, &plan), good);
 }
+
+#[cfg(feature = "morrow")]
+#[test]
+fn oversized_utf8_script_reports_size_before_decoding() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    save(dir, "ops/job", &scripted(dir));
+    fs::write(
+        dir.join("ops/routing.mr"),
+        format!("{}é", " ".repeat(16 * 1024)),
+    )
+    .unwrap();
+    let output = call(dir, &["plan", "store", "ops/job"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("exceeds 16 KiB"));
+}

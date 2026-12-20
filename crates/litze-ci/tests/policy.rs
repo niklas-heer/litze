@@ -420,6 +420,9 @@ fn record_size_and_path_limits_are_enforced() {
         many.write(format!("f/{index}"), "x");
     }
     let draft = compose(&base, &[many.change()]).unwrap();
+    let mut invalid = selector(BY_PATH, &["changed"]);
+    invalid.fuel = 0;
+    assert!(error_text(select(&draft, &invalid)).contains("fuel"));
     let error = select(&draft, &selector(BY_PATH, &["changed"])).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{error}");
     // Without the changed grant the paths are never copied.
@@ -513,4 +516,11 @@ fn the_compact_record_limit_includes_the_digest_and_result() {
         .checks
         .insert("extra".into(), recipe(&"x".repeat(LIMIT)));
     assert!(error_text(select_snapshot(&base, &rules)).contains("4 mib"));
+}
+
+#[test]
+fn long_return_values_do_not_flood_diagnostics() {
+    let source = format!(r#"pub fn select() -> String {{ "{}" }}"#, "é".repeat(4096));
+    let message = error_text(select_snapshot(&base(), &selector(&source, &[])));
+    assert!(message.contains("check name") && message.len() < 200);
 }

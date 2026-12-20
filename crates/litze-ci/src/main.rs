@@ -80,13 +80,13 @@ impl SelectorFile {
         if !file.metadata()?.is_file() {
             return Err("script must be a regular file".into());
         }
-        let mut source = String::new();
-        file.take(16 * 1024 + 1).read_to_string(&mut source)?;
+        let mut source = Vec::new();
+        file.take(16 * 1024 + 1).read_to_end(&mut source)?;
         if source.len() > 16 * 1024 {
             return Err("script exceeds 16 KiB".into());
         }
         Ok(Selector {
-            source,
+            source: String::from_utf8(source)?,
             grants: self.grants,
             fuel: self.fuel,
             memory: self.memory,

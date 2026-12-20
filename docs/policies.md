@@ -103,10 +103,11 @@ engine version, candidate ID, granted inputs, choice and fuel used.
 Granting `changed` records all edited paths, up to 10,000. The compact
 JSON record must fit in 4 MiB. Treat it as private project data.
 
-Replay checks the record ID and runs the script again with the saved
-inputs. Use the same locked Litze build. A different record format or
-Morrow version fails. Only replay trusted records. Anyone can construct
-a self-consistent record. Replay cannot establish who supplied the inputs,
+Replay checks the record ID and the selected recipe’s structure. It
+runs the script again with the saved inputs. Use the same locked Litze
+build. A different record format or Morrow version fails. Only replay
+trusted records. Anyone can construct a self-consistent record. Replay
+cannot establish who supplied the inputs,
 verify them against a missing store or authorize a deployment.
 
 The plan ID covers the record ID. Even a change to an unused recipe
@@ -146,13 +147,12 @@ observations 50 and 95 in sorted order.
 
 | Operation | Median µs | p95 µs | Maximum µs |
 | --- | ---: | ---: | ---: |
-| Fixed recipe plan | 529.81–537.27 | 570.17–688.74 | 754.42–1764.20 |
-| Morrow-selected plan | 547.48–558.52 | 591.92–1004.51 | 954.57–1924.53 |
-| Replay | 19.03–19.91 | 33.78–46.25 | 44.43–110.24 |
+| Fixed recipe plan | 1261.78–1333.44 | 1335.15–1752.68 | 1954.07–2395.85 |
+| Morrow-selected plan | 1311.88–1387.12 | 1403.33–1663.17 | 2263.80–2279.91 |
+| Replay | 49.53–61.57 | 82.09–133.25 | 156.69–431.40 |
 
 We measured wall time on 20 December 2026 with Rust 1.100.1, Linux
 7.3.6 and an AMD Ryzen 7 PRO 7840U. The scheduler chose the CPU.
 The inputs were in memory. Timings exclude composition, result checks,
 dropping results, file I/O, SSH and running the chosen recipe.
-The first run had the highest p95 for all three operations.
 This small workload earns no [scale points](distributed-scorecard.md).

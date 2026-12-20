@@ -24,7 +24,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Plan, Recipe};
 
-/// The record format written by this version.
+/// Format 1 also fixes the host ABI, compiler defaults, absence of standard
+/// modules and the 64-frame VM limit. Review these when changing features
+/// or bumping Morrow. A change to replay semantics needs a new format.
 const FORMAT: u32 = 1;
 
 /// Derivation context of [`Record::id`]. Bump the version on any encoding change.
@@ -197,6 +199,7 @@ impl Record {
 /// selected recipe, and the runtime's error for a rejected script, a denied
 /// capability, an exhausted budget or a trap. No check runs on error.
 pub fn select(candidate: &Candidate, selector: &Selector) -> io::Result<(Plan, Record)> {
+    validate(selector)?;
     let mut paths = Vec::new();
     if selector.grants.contains(CHANGED) {
         let mut bytes = 0usize;
@@ -227,6 +230,7 @@ pub fn select(candidate: &Candidate, selector: &Selector) -> io::Result<(Plan, R
 ///
 /// As for [`select`].
 pub fn select_snapshot(snapshot: &Snapshot, selector: &Selector) -> io::Result<(Plan, Record)> {
+    validate(selector)?;
     let record = evaluate(CandidateId::for_snapshot(snapshot), Vec::new(), 0, selector)?;
     let recipe = selected_recipe(&record)?;
     let plan = Plan::selected(record.candidate, snapshot.clone(), recipe, record.id)?;
@@ -269,12 +273,18 @@ pub fn replay(record: &Record) -> io::Result<()> {
         ));
     }
     check_name(&record.selected)?;
-    if !record.selector.checks.contains_key(&record.selected) {
-        return Err(malformed(format!(
-            "record selects unknown check {:?}",
-            record.selected
-        )));
-    }
+    record
+        .selector
+        .checks
+        .get(&record.selected)
+        .ok_or_else(|| {
+            malformed(format!(
+                "record selects unknown check {:?}",
+                record.selected
+            ))
+        })?
+        .validate_shape()
+        .map_err(|error| malformed(error.to_string()))?;
     if record.digest()? != record.id {
         return Err(malformed(
             "selection record identity does not match its contents",
@@ -296,14 +306,13 @@ pub fn replay(record: &Record) -> io::Result<()> {
     Ok(())
 }
 
-/// Validates the selector, runs the policy and builds the record.
+/// Runs the validated selector and builds the record.
 fn evaluate(
     candidate: CandidateId,
     paths: Vec<String>,
     revisions: u32,
     selector: &Selector,
 ) -> io::Result<Record> {
-    validate(selector)?;
     // Candidate edits already arrive in path order. Replay verifies the
     // order before it reaches this point.
     check_paths(&paths)?;
@@ -393,7 +402,13 @@ fn validate(selector: &Selector) -> io::Result<()> {
 }
 
 fn check_name(name: &str) -> io::Result<()> {
-    let valid = (1..=MAX_NAME).contains(&name.len())
+    if name.len() > MAX_NAME {
+        return Err(invalid(format!(
+            "check name has {} bytes, above the {MAX_NAME} byte limit",
+            name.len()
+        )));
+    }
+    let valid = !name.is_empty()
         && name
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
@@ -453,6 +468,21 @@ mod tests {
         record.fuel_used += 1;
         record.id = record.digest()?;
         assert!(replay(&record).is_err());
+        record.fuel_used -= 1;
+        record.selector.checks.insert(
+            "retry".into(),
+            Recipe::File {
+                path: "../routing".into(),
+                contains: vec!["order".into()],
+                excludes: vec![],
+            },
+        );
+        record.id = record.digest()?;
+        let Err(err) = replay(&record) else {
+            return Err(io::Error::other("accepted an invalid recipe"));
+        };
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("unsafe"));
         Ok(())
     }
 }
