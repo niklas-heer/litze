@@ -1,0 +1,27 @@
+[tools]
+dagger = "0.21.9"
+# Keep this pin in sync with rust-toolchain.toml.
+rust = { version = "1.100.1", profile = "minimal", components = ["clippy", "rustfmt", "rust-analyzer", "rust-src"] }
+
+[tasks.fmt]
+description = "Format Rust tooling"
+run = "cargo fmt --all"
+
+[tasks.ci]
+description = "Run the Linux CI pipeline in Dagger (requires a running container engine)"
+run = "dagger call ci"
+
+[tasks.check]
+description = "Check formatting, compilation, strict lints, and CLI tests"
+run = [
+  "cargo fmt --all -- --check",
+  "cargo check --locked --all-targets --all-features",
+  "cargo clippy --locked --all-targets --all-features -- -D warnings",
+  "cargo test --locked --all-features",
+  "cargo run --locked --quiet -- demo",
+]
+
+
+[tasks.score]
+description = "Measure composition time and retained memory on Linux"
+run = "cargo run --locked --release --example score"

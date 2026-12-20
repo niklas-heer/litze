@@ -1,0 +1,29 @@
+[package]
+name = "litze"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Combine parallel edits in memory and check the result against a shared snapshot."
+license = "MIT"
+publish = false
+
+[lib]
+name = "litze"
+path = "src/lib.rs"
+
+[[bin]]
+name = "litze"
+path = "src/main.rs"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+todo = "deny"
+unimplemented = "deny"

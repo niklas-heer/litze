@@ -1,0 +1,35 @@
+"""
+Reproducible Linux checks for Litze.
+"""
+type LitzeCi {
+  pub source: Directory! @defaultPath("/") @ignorePatterns([
+    "*",
+    "!Cargo.toml",
+    "!Cargo.lock",
+    "!rust-toolchain.toml",
+    "!mise.toml",
+    "!src",
+    "!tests",
+    "!examples",
+  ])
+
+  """
+  Run the library checks and CLI demo.
+  """
+  pub ci: String! {
+    container
+      .from("ghcr.io/jdx/mise:2026.9.5")
+      .withoutFile("/mise/config.toml")
+      .withWorkdir("/src")
+      .withEnvVariable("MISE_TRUSTED_CONFIG_PATHS", "/src")
+      .withFile("mise.toml", source.file("mise.toml"))
+      .withFile("rust-toolchain.toml", source.file("rust-toolchain.toml"))
+      .withExec(["mise", "install"])
+      .withDirectory("/src", source)
+      .withMountedCache("/usr/local/cargo/registry", cacheVolume("litze-cargo-registry"))
+      .withMountedCache("/usr/local/cargo/git", cacheVolume("litze-cargo-git"))
+      .withMountedCache("/src/target", cacheVolume("litze-cargo-target"), sharing: CacheSharingMode.LOCKED)
+      .withExec(["mise", "run", "check"])
+      .stdout
+  }
+}
