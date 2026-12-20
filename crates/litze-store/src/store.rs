@@ -17,6 +17,10 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::backend::{Backend, Dependencies, Write, persist};
 
+mod transfer;
+
+pub use transfer::RecordKey;
+
 /// The release manifest format written by this version.
 const RELEASE_FORMAT: u32 = 1;
 
@@ -432,10 +436,20 @@ impl<B: Backend> Store<B> {
                 .map(|outcome| outcome.check.clone())
                 .collect(),
         };
-        let bytes = encode(&ReleaseRecord::of(&release))?;
+        self.install_release(&release)?;
+        Ok(release)
+    }
+
+    /// Installs a validated release, or confirms an identical one durably.
+    /// Shared by local publication and replication so both classify an
+    /// occupied slot the same way.
+    fn install_release(&mut self, release: &Release) -> Result<(), Error> {
+        let candidate = release.candidate;
+        let key = release_key(candidate);
+        let bytes = encode(&ReleaseRecord::of(release))?;
         if persist(&mut self.backend, &key, &bytes, Dependencies::Stored)? == Write::Different {
             let existing = self.release(candidate)?;
-            if existing == release {
+            if existing == *release {
                 return Err(Self::noncanonical(key));
             }
             // Another writer may have linked a valid competing release
@@ -443,7 +457,7 @@ impl<B: Backend> Store<B> {
             self.backend.sync_dir()?;
             return Err(Error::ReleaseConflict { candidate });
         }
-        Ok(release)
+        Ok(())
     }
 
     /// Loads a release and replays its inputs to confirm its tree and
@@ -480,6 +494,12 @@ impl<B: Backend> Store<B> {
     ///
     /// Returns [`Error::UnexpectedKey`] or the first validation error.
     pub fn rebuild(&self) -> Result<Index, Error> {
+        self.validate_all(false).map(|(index, _)| index)
+    }
+
+    /// Parses every installed name, then validates every record in
+    /// dependency order. Returns the index and each release's evidence.
+    fn validate_all(&self, require_canonical: bool) -> Result<(Index, Vec<EvidenceId>), Error> {
         let mut snapshots = BTreeSet::new();
         let mut revisions = BTreeSet::new();
         let mut decisions = BTreeSet::new();
@@ -498,6 +518,7 @@ impl<B: Backend> Store<B> {
         }
 
         let mut loader = Loader::new(&self.backend);
+        loader.require_canonical = require_canonical;
         for &id in &snapshots {
             loader.snapshot(id)?;
         }
@@ -507,15 +528,17 @@ impl<B: Backend> Store<B> {
         for &id in &decisions {
             loader.decision(id)?;
         }
+        let mut evidence = Vec::with_capacity(releases.len());
         for &id in &releases {
-            loader.release(id)?;
+            evidence.push(loader.release(id)?.0.evidence);
         }
-        Ok(Index {
+        let index = Index {
             snapshots: snapshots.into_iter().collect(),
             revisions: revisions.into_iter().collect(),
             decisions: decisions.into_iter().collect(),
             releases: releases.into_iter().collect(),
-        })
+        };
+        Ok((index, evidence))
     }
 }
 
@@ -523,6 +546,7 @@ impl<B: Backend> Store<B> {
 /// decoded once however many revisions build on it.
 struct Loader<'a, B> {
     backend: &'a B,
+    require_canonical: bool,
     snapshots: BTreeMap<TreeId, Snapshot>,
     changes: BTreeMap<RevisionId, Change>,
     decisions: BTreeMap<DecisionId, Resolution>,
@@ -532,20 +556,25 @@ impl<'a, B: Backend> Loader<'a, B> {
     const fn new(backend: &'a B) -> Self {
         Self {
             backend,
+            require_canonical: false,
             snapshots: BTreeMap::new(),
             changes: BTreeMap::new(),
             decisions: BTreeMap::new(),
         }
     }
 
-    fn load<T: DeserializeOwned>(&self, key: &str) -> Result<T, Error> {
+    fn load<T: DeserializeOwned + Serialize>(&self, key: &str) -> Result<T, Error> {
         let bytes = self.backend.read(key)?.ok_or_else(|| Error::Missing {
             key: key.to_string(),
         })?;
-        serde_json::from_slice(&bytes).map_err(|err| Error::Malformed {
+        let record: T = serde_json::from_slice(&bytes).map_err(|err| Error::Malformed {
             key: key.to_string(),
             reason: err.to_string(),
-        })
+        })?;
+        if self.require_canonical && encode(&record)? != bytes {
+            return Err(Store::<B>::noncanonical(key.to_owned()));
+        }
+        Ok(record)
     }
 
     fn snapshot(&mut self, id: TreeId) -> Result<Snapshot, Error> {
@@ -560,6 +589,11 @@ impl<'a, B: Backend> Loader<'a, B> {
         })?;
         if snapshot.tree_id() != id {
             return Err(Error::WrongId { key });
+        }
+        // Snapshot replay also accepts different file order and binary
+        // spellings. Peers must agree on exact bytes before skipping a key.
+        if self.require_canonical && snapshot.to_record() != record {
+            return Err(Store::<B>::noncanonical(key));
         }
         self.snapshots.insert(id, snapshot.clone());
         Ok(snapshot)
@@ -663,6 +697,18 @@ impl<'a, B: Backend> Loader<'a, B> {
     fn release(&mut self, id: CandidateId) -> Result<(Release, Snapshot), Error> {
         let key = release_key(id);
         let record: ReleaseRecord = self.load(&key)?;
+        self.verify_release(id, record)
+    }
+
+    /// Validates a release manifest filed under `id` against stored inputs:
+    /// recomposes the candidate, materializes its tree and recomputes the
+    /// evidence from the recorded passing checks.
+    fn verify_release(
+        &mut self,
+        id: CandidateId,
+        record: ReleaseRecord,
+    ) -> Result<(Release, Snapshot), Error> {
+        let key = release_key(id);
         let malformed = |reason: &str| Error::Malformed {
             key: key.clone(),
             reason: reason.to_string(),

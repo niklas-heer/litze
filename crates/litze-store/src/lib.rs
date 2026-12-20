@@ -9,4 +9,4 @@ mod store;
 
 pub use backend::Backend;
 pub use disk::Disk;
-pub use store::{Error, Index, Release, Store};
+pub use store::{Error, Index, RecordKey, Release, Store};
