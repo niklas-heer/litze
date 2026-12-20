@@ -1,6 +1,4 @@
-![Red, gold and blue strands braided into one wire.](site/litze.png)
-
-# Litze
+# <img src="site/mark.svg" alt="" width="34" height="34"> Litze
 
 **Find the edits that break a test together, before you merge.**
 
@@ -56,8 +54,8 @@ Still private: the retry agent's next draft (5 attempts)
 ```
 
 The timeout author [caps each wait](examples/review/timeout_capped.rs)
-at the deadline divided by the number of attempts. Test that fix against the original
-three-attempt revision. The retry author’s new five-attempt draft stays
+at the deadline divided by the number of attempts. The example tests that
+fix against the original three-attempt revision. The retry author’s new five-attempt draft stays
 private. Accepting the result gives you the tree that passed.
 
 ## Find the failing pair automatically
@@ -146,6 +144,8 @@ cargo fmt --all -- --check
 cargo check --workspace --locked --all-targets --all-features
 cargo clippy --workspace --locked --all-targets --all-features -- -D warnings
 cargo test --workspace --locked --all-features
+cargo test --locked -p litze-ci --no-default-features
+mise run site-check
 cargo run --locked --quiet -- demo
 cargo run --locked --quiet --example review
 cargo run --locked --quiet -p litze-store --example recover
@@ -157,5 +157,16 @@ cargo run --locked --quiet -p litze-ci --example policy
 Use `cargo test --locked --workspace --no-default-features` on Rust 1.85
 to test without the script runtime. See [mise.toml](mise.toml) for
 opt-in kernel tests, SSH checks and performance measurements.
+
+### Website
+
+Edit the [homepage](site/index.html) or a guide in [docs](docs/).
+`mise run site-check` compares the interactive demo with the CLI, checks
+links and builds the [searchable manual](https://litze.nheer.io/docs/)
+in `scratch/site`. The [generator](tools/site) runs separately from the
+Rust library. If the example output changes, run `mise run site-demo`
+and review the [updated data](site/demo-data.js) before committing.
+Maintainers can run `mise run site-deploy` with Node.js
+and an authenticated Wrangler session to update the live site.
 
 [MIT license](LICENSE)

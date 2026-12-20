@@ -15,6 +15,8 @@ output across processes.
 
 | Command | What it does | Exit status |
 | --- | --- | --- |
+| `litze help` or `--help` | List commands and usage | 0 |
+| `litze version` or `--version` | Print the package version | 0 |
 | `litze example` | Print an example request, formatted for reading | 0 |
 | `litze compose --json` | Combine the selected changes | 0 composed, 1 conflicts |
 | `litze verify --json` | Combine them and run the checks | 0 pass, 1 fail or conflicts |

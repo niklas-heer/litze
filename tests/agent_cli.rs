@@ -611,3 +611,91 @@ fn the_cli_offers_each_file_even_when_both_belong_to_one_agent() {
         assert_eq!(exit, 0, "{text}");
     }
 }
+
+/// The website replays the CLI offline. Check every selection it offers,
+/// including the unchanged base, against the binaries built by this checkout.
+#[test]
+fn website_replays_the_cli() {
+    let mut request = example();
+    let mut data = json!({
+        "litze": env!("CARGO_PKG_VERSION"), "base": request["base"],
+        "verify": {}, "diagnose": {"records": []}
+    });
+    let changes: Vec<_> = request["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|change| {
+            assert_eq!(change["edits"].as_array().unwrap().len(), 1);
+            let edit = &change["edits"][0];
+            assert_eq!(edit["op"], "write");
+            json!({"name":change["name"],"path":edit["path"],"content":edit["content"]})
+        })
+        .collect();
+    data["changes"] = json!(changes);
+    let (exit, _, result) = run(&["diagnose", "--budget", "8", "--json"], &request);
+    assert_eq!(exit, 0);
+    let diagnosis = &result["diagnosis"];
+    for field in [
+        "base",
+        "full",
+        "evaluated",
+        "checks_run",
+        "complete",
+        "untested",
+        "minimal_failing",
+        "largest_passing",
+    ] {
+        data["diagnose"][field] = diagnosis[field].clone();
+    }
+    data["diagnose"]["budget"] = result["budget"].clone();
+    let records = diagnosis["records"].as_array().unwrap();
+    assert_eq!(records.len(), 8);
+    for record in records {
+        let mut item = json!({});
+        for field in ["changes", "order", "status", "reason"] {
+            item[field] = record[field].clone();
+        }
+        data["diagnose"]["records"]
+            .as_array_mut()
+            .unwrap()
+            .push(item);
+        let names = record["changes"].as_array().unwrap();
+        if names.is_empty() {
+            continue;
+        }
+        let key = names
+            .iter()
+            .map(|name| name.as_str().unwrap())
+            .collect::<Vec<_>>()
+            .join("+");
+        request["select"] = record["changes"].clone();
+        let (exit, _, verified) = run(&["verify", "--json"], &request);
+        assert_eq!(exit, i32::from(record["status"] == "fail"));
+        assert_eq!(verified["checks"].as_array().unwrap().len(), 1);
+        assert_eq!(verified["checks"][0]["name"], "deadline");
+        assert_eq!(verified["checks"][0]["status"], verified["status"]);
+        let paths: Vec<_> = verified["candidate"]["edits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|edit| &edit["path"])
+            .collect();
+        data["verify"][&key] = json!({
+            "status":verified["status"],"detail":verified["checks"][0]["detail"],
+            "accepted":verified["accepted"].is_string(),"paths":paths
+        });
+    }
+    let generated = format!(
+        "// Generated from litze example, verify and diagnose. Run mise run site-demo to refresh.\nwindow.LITZE_DEMO = {data};\n"
+    );
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("site/demo-data.js");
+    if std::env::var("LITZE_UPDATE_SITE_DEMO").as_deref() == Ok("1") {
+        std::fs::write(&path, &generated).unwrap();
+    }
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        generated,
+        "Run mise run site-demo and review the new output"
+    );
+}

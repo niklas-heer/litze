@@ -1,0 +1,14 @@
+[package]
+name = "litze-site"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Build the static Litze website and documentation for Cloudflare."
+license = "MIT"
+publish = false
+
+# A standalone package, kept out of the library workspace at the repository root.
+[workspace]
+
+[dependencies]
+pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }

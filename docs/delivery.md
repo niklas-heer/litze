@@ -1,4 +1,4 @@
-# Ship the file that passed
+# Promote the artifact that passed
 
 A worker tests a new HTTP client config, `http.toml`. The client makes
 3 attempts within a 6 s deadline, so each attempt gets `timeout_secs = 2`.

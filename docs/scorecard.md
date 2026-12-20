@@ -49,7 +49,7 @@ under the same weights and thresholds.
 
 The library does no filesystem, network or process I/O. It has no Git
 dependency. The CLI handles input and output. Run `mise run check` for
-formatting, strict Clippy, compilation, tests and both examples.
+formatting, strict Clippy, compilation, tests, examples and the documentation site.
 
 ## Performance · 30/30
 

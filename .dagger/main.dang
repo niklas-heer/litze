@@ -12,6 +12,12 @@ type LitzeCi {
     "!crates",
     "!tests",
     "!examples",
+    "!README.md",
+    "!decisions",
+    "!docs",
+    "!site",
+    "!tools",
+    "tools/site/target",
   ])
 
   """
@@ -30,6 +36,7 @@ type LitzeCi {
       .withMountedCache("/usr/local/cargo/registry", cacheVolume("litze-cargo-registry"))
       .withMountedCache("/usr/local/cargo/git", cacheVolume("litze-cargo-git"))
       .withMountedCache("/src/target", cacheVolume("litze-cargo-target"), sharing: CacheSharingMode.LOCKED)
+      .withMountedCache("/src/tools/site/target", cacheVolume("litze-site-target"), sharing: CacheSharingMode.LOCKED)
       .withExec(["mise", "run", "check"])
       .stdout
   }

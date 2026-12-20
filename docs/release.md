@@ -1,6 +1,7 @@
 # Release readiness
 
-You can try Litze from source today. The proposed first release is a **developer preview** of the Rust library and the `litze` command.
+You can try Litze from source today. The proposed first release is a
+**developer preview** of the Rust library and the `litze` command.
 The version in the manifest is `0.1.0`. There’s no published package or
 release tag yet. Keep your project in its existing version control system
 and try Litze on copies of your changes.
