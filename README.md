@@ -18,20 +18,25 @@ An agent’s next edit stays in its own workspace.
 
 [Try the interactive demo](https://litze.nheer.io/#demo) ·
 [Documentation](https://litze.nheer.io/docs/) ·
-[Vision](docs/vision.md) · [Release readiness](docs/release.md)
+[Vision](docs/vision.md) · [Install the developer preview](docs/release.md#install-from-source)
 
 ## Give each agent a directory
 
-Try the [self-contained example](examples/agents.rs) with Git and Rust.
+Try [v0.1.0-preview.1](https://github.com/niklas-heer/litze/releases/tag/v0.1.0-preview.1)
+on Linux or macOS with Git and Rust. Start with the [agents example](examples/agents.rs).
 It creates two temporary repositories, makes the three agents’ edits,
 builds the search app and checks which files come back.
 
 ```sh
-git clone https://github.com/niklas-heer/litze.git
+git clone --branch v0.1.0-preview.1 https://github.com/niklas-heer/litze.git
 cd litze
 cargo build --locked --bin litze
 cargo run --locked --example agents
 ```
+
+Look for `(changed since)` next to `api`. The app ran with the first draft.
+The example checks that you got that draft back while the newer one
+stayed in the agent’s directory.
 
 For your own project, [install Litze](docs/release.md#install-from-source)
 and run this from the root of a small Git checkout.
@@ -111,8 +116,9 @@ can also [isolate edits that fail together](docs/cli.md#diagnose).
 
 ## What you can use today
 
-Start with a copy of your work. Litze is available from source. Keep
-your existing repository as the authoritative history.
+The [source preview](docs/release.md) covers the Rust library and the
+`litze` command. The other crates are experiments you can build separately.
+Keep your existing Git repository as the project history.
 
 | Component | Try it | Boundary |
 | --- | --- | --- |
@@ -142,7 +148,8 @@ against years of changes.
 Use Git and Rust 1.97 or newer for the default build with Morrow.
 The checkout pins a tested version. With [mise](https://mise.jdx.dev/),
 run `mise install` and `mise run check`. Run `mise run ci` with a
-container engine for the Linux Dagger job.
+container engine for the Linux Dagger job. To check a temporary install
+and run the agent example against it, use `mise run preview-check`.
 
 ```sh
 cargo fmt --all -- --check

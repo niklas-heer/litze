@@ -208,7 +208,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "litze"
-version = "0.1.0"
+version = "0.1.0-preview.1"
 dependencies = [
  "blake3",
  "ignore",
@@ -219,7 +219,7 @@ dependencies = [
 
 [[package]]
 name = "litze-ci"
-version = "0.1.0"
+version = "0.1.0-preview.1"
 dependencies = [
  "blake3",
  "litze",
@@ -233,7 +233,7 @@ dependencies = [
 
 [[package]]
 name = "litze-mount"
-version = "0.1.0"
+version = "0.1.0-preview.1"
 dependencies = [
  "fuser",
  "libc",
@@ -246,7 +246,7 @@ dependencies = [
 
 [[package]]
 name = "litze-store"
-version = "0.1.0"
+version = "0.1.0-preview.1"
 dependencies = [
  "litze",
  "nix",
@@ -256,7 +256,7 @@ dependencies = [
 
 [[package]]
 name = "litze-sync"
-version = "0.1.0"
+version = "0.1.0-preview.1"
 dependencies = [
  "litze",
  "litze-store",
