@@ -249,6 +249,10 @@ fieldset {
   border: 0;
   min-width: 0;
 }
+fieldset:disabled {
+  opacity: 0.6;
+  pointer-events: none;
+}
 legend {
   font-size: clamp(25px, 2.1vw, 32px);
   padding: 0 0 24px;
@@ -259,7 +263,7 @@ label {
   padding: 18px 0;
   border-top: 1px solid var(--rule);
 }
-label:last-child {
+label:last-of-type {
   border-bottom: 1px solid var(--rule);
 }
 label:hover b {

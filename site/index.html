@@ -38,15 +38,14 @@
       <div class="mast">
         <section class="hero wrap" aria-label="Introduction">
           <div class="copy">
-            <p class="eyebrow">
-              <span class="swatch"></span>Rust prototype
-            </p>
+            <p class="eyebrow"><span class="swatch"></span>Rust prototype</p>
             <h1>
               Never think about <br /><em>version control</em> <br />again.
             </h1>
             <p class="lede">
-              Try your edits with a coding agent’s latest fix. Litze lets you test
-              them together before you merge, while both of you keep working.
+              Try your edits with a coding agent’s latest fix. Litze lets you
+              test them together before you merge, while both of you keep
+              working.
             </p>
             <div class="actions">
               <a class="button" href="#demo"
@@ -78,7 +77,7 @@
         </p>
         <div class="bench">
           <div class="controls">
-            <fieldset>
+            <fieldset id="selection" disabled>
               <legend>Choose the edits to test</legend>
               <label>
                 <input id="retry" type="checkbox" checked />
@@ -94,11 +93,15 @@
                   ><b id="policy">Give each request a new ID</b></span
                 >
               </label>
+              <div class="actions">
+                <button type="button" id="fix" class="button">
+                  Try the fix
+                </button>
+                <button type="button" id="reset" class="text-link">
+                  Reset
+                </button>
+              </div>
             </fieldset>
-            <div class="actions">
-              <button type="button" id="fix" class="button">Try the fix</button>
-              <button type="button" id="reset" class="text-link">Reset</button>
-            </div>
           </div>
           <div class="packing" role="status" aria-atomic="true">
             <div class="order">

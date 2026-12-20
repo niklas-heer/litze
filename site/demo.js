@@ -43,3 +43,4 @@ byId("reset").addEventListener("click", () => {
 });
 window.addEventListener("pageshow", combine);
 combine();
+byId("selection").disabled = false;
