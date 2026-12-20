@@ -559,7 +559,7 @@ fn explain(
     revisions: &BTreeMap<String, String>,
     supplied: Option<&ResolutionSpec>,
 ) -> Value {
-    let mut row = report::conflict(conflict, revisions);
+    let mut row = report::conflict(conflict, revisions, &scenario.base);
     let current = report::participants(conflict, revisions);
     let names: Vec<&str> = current.keys().map(String::as_str).collect();
     let choices: Vec<Value> = conflict

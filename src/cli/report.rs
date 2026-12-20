@@ -55,7 +55,11 @@ pub fn candidate(candidate: &Candidate) -> Value {
 }
 
 /// A conflict whose sides carry each participant's revision, sorted by change.
-pub fn conflict(conflict: &Conflict, revisions: &BTreeMap<String, String>) -> Value {
+pub fn conflict(
+    conflict: &Conflict,
+    revisions: &BTreeMap<String, String>,
+    base: &litze::Snapshot,
+) -> Value {
     let sides: Vec<Value> = conflict
         .sides
         .iter()
@@ -66,14 +70,20 @@ pub fn conflict(conflict: &Conflict, revisions: &BTreeMap<String, String>) -> Va
                 map.remove("path");
                 map.insert("change".into(), json!(name));
                 map.insert("revision".into(), json!(revisions.get(name)));
-                if let Some((_, to)) = conflict.moves().iter().find(|(side, _)| side == name) {
-                    map.insert("to".into(), json!(to));
-                }
                 if let Some(file) = conflict
                     .file()
                     .or_else(|| conflict.occupants().get(index).copied().flatten())
                 {
                     map.insert("file_id".into(), json!(file.to_string()));
+                    // One contributor can supply both the original occupant
+                    // and an incoming file. Only the latter moved here.
+                    if let Some((_, to)) = conflict
+                        .moves()
+                        .iter()
+                        .find(|(side, to)| side == name && base.file_id(to) != Some(file))
+                    {
+                        map.insert("to".into(), json!(to));
+                    }
                 }
             }
             row

@@ -414,7 +414,7 @@ fn collision_conflict(
                     change.revision,
                     file,
                 ));
-                if to == path && outcome.home != Some(path) {
+                if to == path && outcome.home.is_some_and(|home| home != path) {
                     moves.push((change.name.to_string(), path.to_string()));
                 }
             }

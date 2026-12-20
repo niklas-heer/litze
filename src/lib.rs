@@ -986,8 +986,8 @@ impl Resolution {
         self.chosen
     }
 
-    /// The chosen side's name when the decision was made. Informational:
-    /// matching uses revisions, never names.
+    /// The chosen contributor's name. Composition checks it together with
+    /// the exact revision and, for a path collision, the selected file.
     #[must_use]
     pub fn side(&self) -> &str {
         &self.side

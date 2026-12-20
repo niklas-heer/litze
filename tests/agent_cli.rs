@@ -499,6 +499,9 @@ fn choosing_a_move_can_uncover_a_second_conflict() {
     let (exit, _, second) = run(&args, &request);
     assert_eq!(exit, 1, "{second}");
     assert_eq!(second["conflicts"][0]["kind"], "path collision");
+    let sides = &second["conflicts"][0]["sides"];
+    assert_eq!(sides[0]["to"], "left");
+    assert!(sides[1].get("to").is_none(), "a new file is not a rename");
     request["resolutions"] = json!([second["conflicts"][0]["choices"][0], pick_move]);
     let (exit, text, doc) = run(&args, &request);
     assert_eq!(exit, 0, "{text}");
@@ -584,7 +587,17 @@ fn the_cli_offers_each_file_even_when_both_belong_to_one_agent() {
     let first = &doc["conflicts"][0]["choices"][0];
     input["resolutions"] = json!([first]);
     let (_, _, followup) = run(&cmd, &input);
-    let choices = &followup["conflicts"][0]["choices"];
+    let collision = &followup["conflicts"][0];
+    for side in collision["sides"].as_array().unwrap() {
+        if side["file_id"] == collision["base"]["file_id"] {
+            assert_eq!(side["content"], "beta");
+            assert!(side.get("to").is_none(), "the original file stayed at b");
+        } else {
+            assert_eq!(side["content"], "delta");
+            assert_eq!(side["to"], "b");
+        }
+    }
+    let choices = &collision["choices"];
     assert_eq!(choices.as_array().unwrap().len(), 2);
     assert_ne!(choices[0]["file_id"], choices[1]["file_id"]);
     for choice in choices.as_array().unwrap() {
