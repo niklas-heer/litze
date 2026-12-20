@@ -24,6 +24,7 @@ use super::{
     Backend, Error, Loader, ReleaseRecord, Store, decision_key, encode, release_key, revision_key,
     tree_key,
 };
+use crate::backend::{Dependencies, Write, persist};
 
 /// The name of one immutable record, as exchanged between peers.
 ///
@@ -193,7 +194,14 @@ impl<B: Backend> Store<B> {
                     return Err(Error::WrongId { key: name });
                 }
                 require_canonical(&name, bytes, &encode(&snapshot.to_record())?)?;
-                self.put_snapshot(&snapshot)?;
+                // `bytes` are now the canonical encoding of a validated
+                // snapshot. Persist them as they are instead of encoding the
+                // whole tree again in `put_snapshot`.
+                if persist(&mut self.backend, &name, bytes, Dependencies::None)? == Write::Different
+                {
+                    self.snapshot(id)?;
+                    return Err(Self::noncanonical(name));
+                }
             }
             RecordKey::Revision(id) => {
                 let record: RevisionRecord = decode(&name, bytes)?;
@@ -210,7 +218,16 @@ impl<B: Backend> Store<B> {
                     return Err(Error::WrongId { key: name });
                 }
                 require_canonical(&name, bytes, &encode(&change.to_record())?)?;
-                self.put_revision(&change)?;
+                // The change was just replayed on the stored base and its
+                // canonical bytes match, which is everything `put_revision`
+                // would check again by loading and decoding the base a
+                // second time. Persist the validated bytes directly.
+                if persist(&mut self.backend, &name, bytes, Dependencies::Stored)?
+                    == Write::Different
+                {
+                    self.revision(id)?;
+                    return Err(Self::noncanonical(name));
+                }
             }
             RecordKey::Decision(id) => {
                 let record: ResolutionRecord = decode(&name, bytes)?;

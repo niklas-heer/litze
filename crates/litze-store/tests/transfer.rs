@@ -7,6 +7,7 @@
     missing_docs
 )]
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, ErrorKind};
@@ -17,11 +18,13 @@ use litze_store::{Backend, Disk, Error, RecordKey, Release, Store};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-/// A flat map of names to bytes that counts barriers and can fail the
-/// barrier after an install, leaving the outcome ambiguous to the caller.
+/// A flat map of names to bytes that counts reads and barriers and can
+/// fail the barrier after an install, leaving the outcome ambiguous to the
+/// caller.
 #[derive(Debug, Default)]
 struct Memory {
     files: BTreeMap<String, Vec<u8>>,
+    reads: RefCell<BTreeMap<String, usize>>,
     stage: Option<Vec<u8>>,
     syncs: usize,
     installs: usize,
@@ -31,6 +34,7 @@ struct Memory {
 
 impl Backend for Memory {
     fn read(&self, key: &str) -> io::Result<Option<Vec<u8>>> {
+        *self.reads.borrow_mut().entry(key.to_string()).or_default() += 1;
         Ok(self.files.get(key).cloned())
     }
 
@@ -71,6 +75,21 @@ impl Backend for Memory {
         self.installed_since_sync = false;
         self.syncs += 1;
         Ok(())
+    }
+}
+
+impl Memory {
+    /// How often `key` was read since the last call, then resets the count.
+    fn take_reads(&self, key: &str) -> usize {
+        self.reads.borrow_mut().remove(key).unwrap_or(0)
+    }
+
+    /// The single stored name that starts with `prefix`.
+    fn name(&self, prefix: &str) -> String {
+        let mut names = self.files.keys().filter(|name| name.starts_with(prefix));
+        let name = names.next().unwrap().clone();
+        assert!(names.next().is_none(), "several {prefix} records");
+        name
     }
 }
 
@@ -376,6 +395,131 @@ fn release_needs_every_input() {
         );
         assert_eq!(dst.backend_mut().files, before);
     }
+}
+
+#[test]
+fn revision_import_decodes_its_base_once() {
+    let src = source();
+    let tree = RecordKey::Tree(src.base.tree_id());
+    let left = RecordKey::Revision(src.left.revision_id());
+    let export = |key| src.store.export_record(key).unwrap();
+
+    let mut dst = Store::new(Memory::default());
+    dst.import_record(tree, &export(tree)).unwrap();
+    let base_name = dst.backend_mut().name("tree-");
+    dst.backend_mut().reads.borrow_mut().clear();
+
+    // Validation loads the base once; installing must not load it again.
+    dst.import_record(left, &export(left)).unwrap();
+    assert_eq!(dst.backend_mut().take_reads(&base_name), 1);
+
+    // An idempotent retry validates afresh and still reads the base once.
+    let files = dst.backend_mut().files.clone();
+    let installs = dst.backend_mut().installs;
+    let syncs = dst.backend_mut().syncs;
+    dst.import_record(left, &export(left)).unwrap();
+    assert_eq!(dst.backend_mut().take_reads(&base_name), 1);
+    assert!(dst.backend_mut().syncs > syncs, "retry without a barrier");
+    assert_eq!(dst.backend_mut().files, files);
+    assert_eq!(dst.backend_mut().installs, installs);
+    assert_eq!(dst.revision(src.left.revision_id()).unwrap(), src.left);
+}
+
+#[test]
+fn ambiguous_revision_install_retries_without_rereading_the_base() {
+    let src = source();
+    let tree = RecordKey::Tree(src.base.tree_id());
+    let left = RecordKey::Revision(src.left.revision_id());
+    let bytes = src.store.export_record(left).unwrap();
+
+    let mut dst = Store::new(Memory::default());
+    dst.import_record(tree, &src.store.export_record(tree).unwrap())
+        .unwrap();
+    let base_name = dst.backend_mut().name("tree-");
+    dst.backend_mut().reads.borrow_mut().clear();
+
+    dst.backend_mut().fail_next_sync_after_install = true;
+    assert!(matches!(dst.import_record(left, &bytes), Err(Error::Io(_))));
+    assert!(dst.backend_mut().installed_since_sync);
+    assert_eq!(dst.backend_mut().take_reads(&base_name), 1);
+
+    dst.import_record(left, &bytes).unwrap();
+    assert!(!dst.backend_mut().installed_since_sync);
+    assert_eq!(dst.backend_mut().take_reads(&base_name), 1);
+    assert_eq!(dst.export_record(left).unwrap(), bytes);
+}
+
+/// Maps a good base and another tree's bytes to what the base name holds
+/// instead.
+type Damage = fn(&[u8], &[u8]) -> Vec<u8>;
+
+#[test]
+fn revision_import_refuses_a_damaged_base() {
+    let src = source();
+    let tree = RecordKey::Tree(src.base.tree_id());
+    let left = RecordKey::Revision(src.left.revision_id());
+    let bytes = src.store.export_record(left).unwrap();
+    let mut other = Store::new(Memory::default());
+    other
+        .put_snapshot(&Snapshot::new([("other.txt", "other\n")]))
+        .unwrap();
+    let misfiled = other.backend_mut().files.values().next().unwrap().clone();
+
+    let damages: [Damage; 2] = [
+        |good, _| good[..good.len() / 2].to_vec(),
+        |_, misfiled| misfiled.to_vec(),
+    ];
+    for damage in damages {
+        let mut dst = Store::new(Memory::default());
+        let good = src.store.export_record(tree).unwrap();
+        dst.import_record(tree, &good).unwrap();
+        let base_name = dst.backend_mut().name("tree-");
+        dst.backend_mut()
+            .files
+            .insert(base_name, damage(&good, &misfiled));
+        let err = rejects(&mut dst, left, &bytes);
+        assert!(
+            matches!(err, Error::Malformed { .. } | Error::WrongId { .. }),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn snapshot_import_refuses_to_confirm_a_damaged_record() {
+    let src = source();
+    let tree = RecordKey::Tree(src.base.tree_id());
+    let good = src.store.export_record(tree).unwrap();
+    let mut dst = Store::new(Memory::default());
+    dst.import_record(tree, &good).unwrap();
+    let base_name = dst.backend_mut().name("tree-");
+    dst.backend_mut()
+        .files
+        .insert(base_name, good[..good.len() / 2].to_vec());
+    assert!(matches!(
+        rejects(&mut dst, tree, &good),
+        Error::Malformed { .. }
+    ));
+}
+
+#[test]
+fn revision_import_refuses_to_confirm_a_damaged_record() {
+    let src = source();
+    let tree = RecordKey::Tree(src.base.tree_id());
+    let left = RecordKey::Revision(src.left.revision_id());
+    let good = src.store.export_record(left).unwrap();
+    let mut dst = Store::new(Memory::default());
+    dst.import_record(tree, &src.store.export_record(tree).unwrap())
+        .unwrap();
+    dst.import_record(left, &good).unwrap();
+    let name = dst.backend_mut().name("revision-");
+    dst.backend_mut()
+        .files
+        .insert(name, good[..good.len() / 2].to_vec());
+    assert!(matches!(
+        rejects(&mut dst, left, &good),
+        Error::Malformed { .. }
+    ));
 }
 
 /// A destination holding every input but not the release.
