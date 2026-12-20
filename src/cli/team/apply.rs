@@ -26,8 +26,10 @@ use super::{File, Tree};
 ///
 /// It covers added, removed, edited and binary files and executable-bit
 /// changes. Equal trees give an empty patch.
-pub(super) fn patch(base: &Tree, result: &Tree) -> io::Result<Vec<u8>> {
-    build_patch(base, result, "sha1")
+pub(super) fn patch(commit: &str, base: &Tree, result: &Tree) -> io::Result<Vec<u8>> {
+    // The full validated commit ID also identifies the object format.
+    let format = if commit.len() == 64 { "sha256" } else { "sha1" };
+    build_patch(base, result, format)
 }
 
 /// Applies `result` to the checkout at `repo`, which must be at `commit` and
@@ -53,15 +55,10 @@ pub(super) fn apply(repo: &Path, commit: &str, base: &Tree, result: &Tree) -> io
     check_index(repo, commit, &changed)?;
     check_attributes(repo, &changed, base, result)?;
     for path in &changed {
-        check_path(repo, path, base.get(*path)).map_err(|err| {
-            io::Error::other(format!(
-                "{err}; the original checkout changed there since the session started, \
-                 so commit, stash or revert that edit and run apply again"
-            ))
-        })?;
+        check_path(repo, path, base.get(*path))?;
     }
 
-    let patch = build_patch(base, result, object_format(repo)?)?;
+    let patch = patch(commit, base, result)?;
     apply_patch(repo, &patch, true).map_err(|err| {
         io::Error::other(format!(
             "the reviewed changes do not apply, nothing was changed: {err}"
@@ -127,10 +124,19 @@ fn check_index(repo: &Path, commit: &str, changed: &BTreeSet<&str>) -> io::Resul
         commit,
         "--",
     ]);
-    let staged: Vec<String> = output(command, b"")?
+    let staged: BTreeSet<String> = output(command, b"")?
         .split(|byte| *byte == 0)
         .map(|path| String::from_utf8_lossy(path).into_owned())
-        .filter(|path| changed.contains(path.as_str()))
+        .filter(|path| {
+            // The index can hold a file whose working copy was removed.
+            // Neither side can put a file where the other needs a directory.
+            let prefix = format!("{path}/");
+            super::prefixes(path).any(|part| changed.contains(part))
+                || changed
+                    .range(prefix.as_str()..)
+                    .next()
+                    .is_some_and(|p| p.starts_with(&prefix))
+        })
         .collect();
     if staged.is_empty() {
         return Ok(());
@@ -138,7 +144,7 @@ fn check_index(repo: &Path, commit: &str, changed: &BTreeSet<&str>) -> io::Resul
     Err(io::Error::other(format!(
         "the index has staged changes to {}; unstage them with `git restore --staged -- PATH` \
          or commit them, then run apply again",
-        staged.join(", ")
+        staged.into_iter().collect::<Vec<_>>().join(", ")
     )))
 }
 
@@ -186,7 +192,8 @@ fn check_attributes(
                     .into_iter()
                     .flatten()
                     .any(|file| {
-                        file.bytes.contains(&b'\r') && !(binary_auto && file.bytes.contains(&0))
+                        file.bytes.contains(&b'\r')
+                            && !(binary_auto && file.bytes.iter().take(8000).any(|b| *b == 0))
                     })
             }
         };
@@ -236,10 +243,19 @@ fn check_path(repo: &Path, path: &str, expected: Option<&File>) -> io::Result<()
                 Err(io::Error::other(format!(
                     "{path} has a different executable bit"
                 )))
-            } else if fs::read(&target)? != file.bytes {
-                Err(io::Error::other(format!("{path} has different content")))
             } else {
-                Ok(())
+                let actual = fs::read(&target)?;
+                if actual == file.bytes {
+                    Ok(())
+                } else if actual.windows(2).any(|pair| pair == b"\r\n") {
+                    Err(io::Error::other(format!(
+                        "{path} differs from the expected bytes and contains CRLF. Check local edits and Git line ending settings (core.autocrlf and core.eol)"
+                    )))
+                } else {
+                    Err(io::Error::other(format!(
+                        "{path} has different content. Compare your edits with the saved patch"
+                    )))
+                }
             }
         }
     }
@@ -280,18 +296,6 @@ fn apply_patch(repo: &Path, patch: &[u8], check_only: bool) -> io::Result<()> {
     }
     output(command, patch)?;
     Ok(())
-}
-
-/// The hash the checkout uses, so binary patch hashes match it.
-fn object_format(repo: &Path) -> io::Result<&'static str> {
-    let mut command = git_command(repo);
-    command.args(["rev-parse", "--show-object-format"]);
-    let found = output(command, b"")?;
-    Ok(if found.trim_ascii() == b"sha256" {
-        "sha256"
-    } else {
-        "sha1"
-    })
 }
 
 fn build_patch(base: &Tree, result: &Tree, format: &str) -> io::Result<Vec<u8>> {
@@ -567,13 +571,13 @@ mod tests {
 
     #[test]
     fn patch_is_empty_for_equal_trees() -> io::Result<()> {
-        assert_eq!(patch(&base(), &base())?, Vec::<u8>::new());
+        assert_eq!(patch(&"a".repeat(40), &base(), &base())?, Vec::<u8>::new());
         Ok(())
     }
 
     #[test]
     fn patch_describes_every_kind_of_change() -> io::Result<()> {
-        let found = patch(&base(), &result())?;
+        let found = patch(&"a".repeat(40), &base(), &result())?;
         let found = String::from_utf8_lossy(&found);
         for expected in [
             "diff --git a/new/dir/added.txt b/new/dir/added.txt",

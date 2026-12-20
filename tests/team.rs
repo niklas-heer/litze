@@ -268,6 +268,8 @@ fn story_start_status_try_diff_apply() -> TestResult {
 
     // Edits after the freeze must not leak into the applied result.
     write(&f.agent("a1"), "a.txt", "later edit\n")?;
+    let status = f.ok(&f.repo, &["status", f.sess()])?;
+    assert_eq!(status.matches("(changed since)").count(), 1);
     // An unrelated dirty edit in the original must survive apply.
     write(&f.repo, "dir/d.txt", "user work\n")?;
 
@@ -302,6 +304,7 @@ fn try_borrows_file_from_other_repo_and_survives_its_removal() -> TestResult {
     fs::create_dir(&other)?;
     f.git(&other, &["init", "-q"])?;
     write(&other, "lib/util.txt", "borrowed\n")?;
+    make_executable(&other.join("lib/util.txt"))?;
     f.commit(&other, "other")?;
     let other_head = f.git(&other, &["rev-parse", "HEAD"])?;
     // Uncommitted change in the other repo must not be borrowed.
@@ -339,6 +342,8 @@ fn try_borrows_file_from_other_repo_and_survives_its_removal() -> TestResult {
     assert!(diff.contains("vendor/util.txt"), "{diff}");
     f.ok(&f.repo, &["apply", f.sess(), "r1"])?;
     assert_eq!(read(&f.repo, "vendor/util.txt")?, "borrowed\n");
+    #[cfg(unix)]
+    assert!(is_executable(&f.repo.join("vendor/util.txt"))?);
     assert_eq!(read(&f.repo, "a.txt")?, "changed\n");
     Ok(())
 }
@@ -619,5 +624,164 @@ fn apply_checks_deletions_in_the_review_copy() -> TestResult {
     fs::remove_dir_all(f.session.join("reviews/first"))?;
     f.ok(&f.repo, &["apply", f.sess(), "first"])?;
     assert!(!f.repo.join("c.txt").exists());
+    Ok(())
+}
+
+#[test]
+fn shared_base_blob_is_verified_before_diff_and_apply() -> TestResult {
+    let f = Fixture::new()?;
+    write(&f.repo, "alias", "alpha\nbeta\n")?;
+    f.commit(&f.repo, "duplicate")?;
+    f.start(&["api"])?;
+    let blobs = f.session.join(".litze/blobs");
+    assert_eq!(fs::read_dir(&blobs)?.count(), 6);
+    write(&f.agent("api"), "a.txt", "edit")?;
+    f.try_review("first", &["api"])?;
+    let shared = litze::BlobId::of(b"alpha\nbeta\n");
+    fs::write(blobs.join(shared.to_string()), "damaged")?;
+    f.fails(&f.repo, &["diff", f.sess(), "first"])?;
+    f.fails(&f.repo, &["apply", f.sess(), "first"])?;
+    assert_eq!(read(&f.repo, "a.txt")?, "one\ntwo\nthree\n");
+    Ok(())
+}
+
+#[test]
+fn staged_parents_and_children_block_the_whole_patch() -> TestResult {
+    for (staged, added) in [("new", "new/child"), ("new/child", "new")] {
+        let f = Fixture::new()?;
+        f.start(&["api"])?;
+        write(&f.agent("api"), added, "agent")?;
+        write(&f.agent("api"), "a.txt", "also edited")?;
+        f.try_review("first", &["api"])?;
+        write(&f.repo, staged, "staged")?;
+        f.git(&f.repo, &["add", staged])?;
+        fs::remove_file(f.repo.join(staged))?;
+        if staged.contains('/') {
+            fs::remove_dir(f.repo.join("new"))?;
+        }
+        let index = f.git(&f.repo, &["ls-files", "--stage"])?;
+        let error = f.fails(&f.repo, &["apply", f.sess(), "first"])?;
+        assert!(
+            error.contains("staged") && error.contains(staged),
+            "{error}"
+        );
+        assert_eq!(f.git(&f.repo, &["ls-files", "--stage"])?, index);
+        assert_eq!(read(&f.repo, "a.txt")?, "one\ntwo\nthree\n");
+        assert!(!f.repo.join("new").exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn unsupported_changes_of_shape_fail_before_reserving_a_review() -> TestResult {
+    let f = Fixture::new()?;
+    f.start(&["api"])?;
+    let dir = f.agent("api");
+    fs::remove_file(dir.join("a.txt"))?;
+    fs::create_dir(dir.join("a.txt"))?;
+    f.fails(&f.repo, &["try", f.sess(), "first", "api"])?;
+    write(&dir, "a.txt/child", "new")?;
+    f.fails(&f.repo, &["try", f.sess(), "first", "api"])?;
+    fs::remove_dir_all(dir.join("a.txt"))?;
+    write(&dir, "A.txt", "case-only rename")?;
+    f.fails(&f.repo, &["try", f.sess(), "first", "api"])?;
+    fs::remove_file(dir.join("A.txt"))?;
+    fs::remove_dir_all(dir.join("dir"))?;
+    write(&dir, "dir", "replaced")?;
+    f.fails(&f.repo, &["try", f.sess(), "first", "api"])?;
+    fs::remove_file(dir.join("dir"))?;
+    f.try_review("first", &["api"])?;
+    Ok(())
+}
+
+#[test]
+fn binary_changes_and_ignored_tracked_files_round_trip() -> TestResult {
+    let f = Fixture::new()?;
+    fs::write(f.repo.join("binary"), [0, 255, 1])?;
+    write(&f.repo, "target/tracked", "tracked")?;
+    f.git(&f.repo, &["add", "-f", "target/tracked"])?;
+    f.commit(&f.repo, "binary and tracked")?;
+    f.start(&["api"])?;
+    let dir = f.agent("api");
+    fs::write(dir.join("binary"), [0, 253, 2])?;
+    write(&dir, "target/tracked", "updated")?;
+    write(&dir, "target/artifact", "temporary")?;
+    let status = f.ok(&f.session, &["status", "."])?;
+    assert!(status.contains("binary") && status.contains("target/tracked"));
+    assert!(!status.contains("target/artifact"));
+    f.try_review("first", &["api"])?;
+    let patch = f.ok(&f.session, &["diff", ".", "first"])?;
+    assert!(patch.contains("GIT binary patch"));
+    f.ok(&f.repo, &["apply", f.sess(), "first"])?;
+    assert_eq!(fs::read(f.repo.join("binary"))?, [0, 253, 2]);
+    assert_eq!(read(&f.repo, "target/tracked")?, "updated");
+    assert!(!f.repo.join("target/artifact").exists());
+    Ok(())
+}
+
+#[test]
+fn explain_line_ending_mismatch() -> TestResult {
+    let f = Fixture::new()?;
+    f.start(&["api"])?;
+    write(&f.agent("api"), "a.txt", "new")?;
+    f.try_review("first", &["api"])?;
+    f.git(&f.repo, &["config", "core.autocrlf", "true"])?;
+    write(&f.repo, "a.txt", "one\r\ntwo\r\nthree\r\n")?;
+    let error = f.fails(&f.repo, &["apply", f.sess(), "first"])?;
+    assert!(error.contains("core.autocrlf"), "{error}");
+    assert_eq!(read(&f.repo, "a.txt")?, "one\r\ntwo\r\nthree\r\n");
+    Ok(())
+}
+
+#[test]
+#[cfg(unix)]
+fn new_executable_modes_are_part_of_the_review() -> TestResult {
+    let f = Fixture::new()?;
+    f.start(&["api"])?;
+    let dir = f.agent("api");
+    write(&dir, "tool", "#!/bin/sh\n")?;
+    write(&dir, "run.sh", "#!/bin/sh\necho changed\n")?;
+    f.try_review("plain", &["api"])?;
+    make_executable(&dir.join("tool"))?;
+    let status = f.ok(&f.repo, &["status", f.sess()])?;
+    assert!(status.contains("(changed since)"), "{status}");
+    f.try_review("executable", &["api"])?;
+    for (name, mode) in [("plain", "100644"), ("executable", "100755")] {
+        let patch = f.ok(&f.repo, &["diff", f.sess(), name])?;
+        assert!(patch.contains(&format!("new file mode {mode}")), "{patch}");
+    }
+    f.ok(&f.repo, &["apply", f.sess(), "executable"])?;
+    assert!(is_executable(&f.repo.join("tool"))?);
+    assert!(is_executable(&f.repo.join("run.sh"))?);
+    Ok(())
+}
+
+#[test]
+fn edits_to_the_recorded_source_of_a_borrowed_file_are_refused() -> TestResult {
+    let f = Fixture::new()?;
+    f.start(&["api"])?;
+    f.ok(
+        &f.repo,
+        &[
+            "try",
+            f.sess(),
+            "first",
+            "api",
+            "--from",
+            ".",
+            "a.txt",
+            "copy",
+        ],
+    )?;
+    let record = f.session.join(".litze/reviews/first/review.json");
+    let mut json: serde_json::Value = serde_json::from_slice(&fs::read(&record)?)?;
+    let source = json
+        .pointer_mut("/borrowed/0/source")
+        .ok_or("missing source")?;
+    *source = serde_json::json!("b.txt");
+    fs::write(&record, serde_json::to_vec(&json)?)?;
+    f.fails(&f.repo, &["diff", f.sess(), "first"])?;
+    f.fails(&f.repo, &["apply", f.sess(), "first"])?;
+    assert!(!f.repo.join("copy").exists());
     Ok(())
 }

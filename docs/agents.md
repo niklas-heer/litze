@@ -60,7 +60,9 @@ litze status ../search
 
 Look for the paths each agent has changed and where they overlap.
 You can run this again as work progresses. An agent’s revision identifies
-its current edits. You don’t have to paste those IDs into a merge command.
+its current edits. You don’t have to paste those IDs into a merge command. After saving
+a review, look for `(changed since)` next to an agent’s name. That
+means its current edits differ from the draft you saved.
 
 Litze checks files from the base even if they match a `.gitignore` rule.
 For new files, it uses the `.gitignore` files in that agent’s directory.
@@ -141,15 +143,26 @@ Applying a review is an explicit choice. It doesn’t certify that you ran
 tests. Build products in the review never become part of the frozen
 changes. Litze saves the original bytes under `.litze/` in the session.
 If the review directory still exists, Litze checks its source files for
-edits before applying. Make corrections in an agent directory and create a fresh
-review instead of editing the review copy.
+edits before applying. Restoring a deleted source file also stops the
+apply. Extra files you create there stay in that directory. To change
+the review, edit an agent’s copy and save a new review.
+
+The Rust library’s revision and candidate IDs describe the file contents
+and paths. The CLI also checks a separate review ID that covers the
+session, file modes and the source of each borrowed file. These checks
+detect accidental damage. They can’t tell you who wrote a file.
 
 ## What to plan for
 
 - Each agent and review gets a full copy. Allow disk space and time
   for the files and for each build. This command works without FUSE.
+  `status` reads every agent’s files. `try` reads only the selected
+  agents. Both commands also read the full base. `status` verifies
+  saved reviews, so it takes longer as you save more edits.
 - Use ordinary files with UTF-8 paths. Avoid symlinks, submodules,
-  permission changes and file-to-directory replacements. A move in an
+  case-only renames and file-to-directory replacements. Litze preserves
+  executable bits on added and borrowed files. Changing the executable
+  bit of an existing tracked file stops capture. A move in an
   agent directory appears as a deletion and an addition. Litze reads raw
   Git blobs. Files that depend on Git filters or line ending conversions
   may look different in a session or fail the checks before apply.
@@ -159,6 +172,9 @@ review instead of editing the review copy.
   project’s `HEAD`. Litze doesn’t rebase live drafts for you.
 - A process or disk failure during a multi-file apply can leave partial
   changes. Inspect the checkout and saved patch before recovery.
+- Treat sessions as working copies. A power loss can damage the local
+  files. Litze checks the saved contents when you reopen a review.
+  Keep independent backups of work you can’t recreate.
 - Keep the session until you’ve saved every draft you need. Deleting it
   also deletes any work that exists only there.
 

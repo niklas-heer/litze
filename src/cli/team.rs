@@ -19,6 +19,11 @@
 //! every blob, revision and the candidate ID, and never read an agent
 //! workspace or a borrowed repository.
 //!
+//! Core IDs bind paths and bytes but not modes. Each manifest therefore also
+//! carries a CLI identity (see `identity`) over all its fields, including
+//! executable bits, provenance and, for a review, the session identity.
+//! Opening a session or loading a review recomputes it and refuses a mismatch.
+//!
 //! # Limits
 //!
 //! - Trusted local, single-user use. Pause the agents while `try` captures
@@ -30,6 +35,7 @@
 
 mod apply;
 mod files;
+mod identity;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -42,6 +48,8 @@ use litze::{
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+
+use identity::Digest;
 
 /// One regular file: its bytes and whether it is executable.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,7 +70,7 @@ const REVIEWS: &str = "reviews";
 const BLOBS: &str = "blobs";
 const SESSION_FILE: &str = "session.json";
 const REVIEW_FILE: &str = "review.json";
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 /// Change name for `--from` files. Agent names start with a letter or digit,
 /// so it never collides with one.
 const BORROWED: &str = "~from";
@@ -167,25 +175,33 @@ fn populate(
     create_private_dir(&meta)?;
     fs::create_dir(meta.join(BLOBS))?;
     fs::create_dir(meta.join(REVIEWS))?;
-    let store = Store {
-        dir: meta.join(BLOBS),
-    };
+    // This directory is new and private. The base is a disposable copy
+    // of a Git commit, so write each distinct blob once. Only saved drafts
+    // need the per-blob sync in Store::put. All reads still verify the ID.
+    let mut written = BTreeSet::new();
     let mut base = BTreeMap::new();
     for (path, file) in tree {
+        let blob = BlobId::of(&file.bytes);
+        if written.insert(blob) {
+            fs::File::create_new(meta.join(BLOBS).join(blob.to_string()))?
+                .write_all(&file.bytes)?;
+        }
         let entry = BaseEntry {
-            blob: store.put(&file.bytes)?,
+            blob,
             executable: file.executable,
         };
         base.insert(path.clone(), entry);
     }
-    let record = SessionRecord {
+    let mut record = SessionRecord {
         format: FORMAT,
         repo,
         commit: commit.to_string(),
         base_tree: snapshot_of(tree).tree_id(),
         agents: agents.iter().map(|agent| String::from(*agent)).collect(),
         base,
+        identity: Digest::UNSET,
     };
+    record.identity = identity::session(&record);
     write_new_json(&meta.join(SESSION_FILE), &record)?;
     fs::create_dir(root.join(REVIEWS))?;
     for agent in agents {
@@ -198,10 +214,11 @@ fn status(session: &Path) -> io::Result<()> {
     let session = Session::open(session)?;
     let (base, snapshot) = session.base()?;
     println!(
-        "session {} from {} at commit {}",
+        "session {} from {} at commit {}, identity {}",
         session.root.display(),
         session.record.repo,
-        session.record.commit
+        session.record.commit,
+        session.record.identity.short()
     );
     let mut touched: BTreeMap<String, Vec<&str>> = BTreeMap::new();
     let mut live = BTreeMap::new();
@@ -221,7 +238,9 @@ fn status(session: &Path) -> io::Result<()> {
                     println!("  {} {path}", kind(&base, path, edit.as_ref()));
                     touched.entry(path.clone()).or_default().push(agent);
                 }
-                live.insert(agent.as_str(), revision);
+                // Keep only the compact work identity, not the edited bytes.
+                let work = identity::work(agent, &revision, &identity::records(&edits));
+                live.insert(agent.as_str(), work);
             }
             Err(err) => {
                 println!("agent {agent}: cannot read {}: {err}", dir.display());
@@ -241,40 +260,54 @@ fn status(session: &Path) -> io::Result<()> {
             println!("  {path}: {}", agents.join(", "));
         }
     }
-    print_reviews(&session, &live)?;
-    if unreadable.is_empty() {
-        Ok(())
-    } else {
-        Err(invalid(format!(
+    let damaged = print_reviews(&session, &base, &snapshot, &live)?;
+    if !unreadable.is_empty() {
+        return Err(invalid(format!(
             "cannot read the workspace of {}; fix the problem shown above and run status again",
             unreadable.join(", ")
-        )))
+        )));
     }
+    if !damaged.is_empty() {
+        return Err(corrupt(
+            &session.meta().join(REVIEWS),
+            format!("review(s) {} are invalid", damaged.join(", ")),
+        ));
+    }
+    Ok(())
 }
 
-fn print_reviews(session: &Session, live: &BTreeMap<&str, RevisionId>) -> io::Result<()> {
+/// Lists every review, verified like `diff` would, and returns the names of
+/// invalid ones. An agent whose live work, including file modes, differs from
+/// the recorded work is marked `(changed since)`.
+fn print_reviews(
+    session: &Session,
+    base: &Tree,
+    snapshot: &Snapshot,
+    live: &BTreeMap<&str, Digest>,
+) -> io::Result<Vec<String>> {
     let dir = session.meta().join(REVIEWS);
     let mut names = Vec::new();
     for entry in fs::read_dir(&dir).map_err(|err| annotate(&err, &dir.display().to_string()))? {
         names.push(entry?.file_name().to_string_lossy().into_owned());
     }
     names.sort();
+    let mut damaged = Vec::new();
     if names.is_empty() {
         println!("reviews: none");
-        return Ok(());
+        return Ok(damaged);
     }
     println!("reviews:");
     for name in names {
-        let file = dir.join(&name).join(REVIEW_FILE);
-        match read_json::<ReviewRecord>(&file) {
-            Ok(record) => {
+        match load_review(session, base, snapshot, &name) {
+            Ok(Frozen { record, .. }) => {
                 let agents: Vec<String> = record
                     .agents
                     .iter()
                     .map(|agent| {
+                        let recorded = identity::work(&agent.name, &agent.revision, &agent.edits);
                         let moved = live
                             .get(agent.name.as_str())
-                            .is_some_and(|revision| *revision != agent.revision);
+                            .is_some_and(|work| *work != recorded);
                         let note = if moved { " (changed since)" } else { "" };
                         format!("{}@{}{note}", agent.name, agent.revision.short())
                     })
@@ -284,16 +317,20 @@ fn print_reviews(session: &Session, live: &BTreeMap<&str, RevisionId>) -> io::Re
                     count => format!(", {count} --from file(s)"),
                 };
                 println!(
-                    "  {name}: candidate {}, {} changed path(s), agents {}{borrowed}",
+                    "  {name}: identity {}, candidate {}, {} changed path(s), agents {}{borrowed}",
+                    record.identity.short(),
                     record.candidate,
                     record.result.len(),
                     agents.join(" ")
                 );
             }
-            Err(err) => println!("  {name}: unreadable: {err}"),
+            Err(err) => {
+                println!("  {name}: INVALID: {err}");
+                damaged.push(name);
+            }
         }
     }
-    Ok(())
+    Ok(damaged)
 }
 
 fn try_review(session: &Path, review: &str, rest: &[&str]) -> io::Result<()> {
@@ -352,9 +389,10 @@ fn try_review(session: &Path, review: &str, rest: &[&str]) -> io::Result<()> {
     }
 
     let composed = compose_inputs(&base, &snapshot, &inputs)?;
-    save_review(&session, review, &inputs, &composed)?;
+    let saved = save_review(&session, review, &base, &inputs, &composed)?;
 
     println!("review {review}");
+    println!("review identity {saved}");
     println!("candidate {}", composed.candidate);
     for (name, revision) in &composed.revisions {
         println!("agent {name} revision {revision}");
@@ -409,9 +447,11 @@ fn parse_selection<'a>(
 fn save_review(
     session: &Session,
     review: &str,
+    base: &Tree,
     inputs: &Inputs,
     composed: &Composed,
-) -> io::Result<()> {
+) -> io::Result<Digest> {
+    let tree = checked_tree(base, &composed.result)?;
     let records = session.meta().join(REVIEWS);
     fs::create_dir_all(&records)?;
     let record_dir = records.join(review);
@@ -429,14 +469,19 @@ fn save_review(
     let copy = copies.join(review);
     let saved = fs::create_dir_all(&copies)
         .and_then(|()| review_record(session, review, inputs, composed))
-        .and_then(|record| write_new_json(&record_dir.join(REVIEW_FILE), &record))
-        .and_then(|()| files::materialize(&copy, &composed.tree));
-    if let Err(err) = saved {
+        .and_then(|record| {
+            write_new_json(&record_dir.join(REVIEW_FILE), &record)?;
+            Ok(record.identity)
+        })
+        .and_then(|digest| {
+            files::materialize(&copy, &tree)?;
+            Ok(digest)
+        });
+    if saved.is_err() {
         // materialize owns cleanup of the copy, if it created one.
         fs::remove_dir_all(&record_dir).ok();
-        return Err(err);
     }
-    Ok(())
+    saved
 }
 
 fn review_record(
@@ -464,8 +509,9 @@ fn review_record(
             executable: item.file.executable,
         });
     }
-    Ok(ReviewRecord {
+    let mut record = ReviewRecord {
         format: FORMAT,
+        session: session.record.identity,
         review: review.to_string(),
         commit: session.record.commit.clone(),
         base_tree: session.record.base_tree,
@@ -473,7 +519,10 @@ fn review_record(
         agents,
         borrowed,
         result: session.store.put_edits(&composed.result)?,
-    })
+        identity: Digest::UNSET,
+    };
+    record.identity = identity::review(&record);
+    Ok(record)
 }
 
 fn diff(session: &Path, review: &str) -> io::Result<()> {
@@ -481,7 +530,7 @@ fn diff(session: &Path, review: &str) -> io::Result<()> {
     let (base, snapshot) = session.base()?;
     let frozen = load_review(&session, &base, &snapshot, review)?;
     let (old, new) = affected(&base, &frozen.result);
-    let patch = apply::patch(&old, &new)?;
+    let patch = apply::patch(&session.record.commit, &old, &new)?;
     let mut out = io::stdout().lock();
     out.write_all(&patch)?;
     out.flush()
@@ -505,7 +554,7 @@ fn apply_review(session: &Path, review: &str) -> io::Result<()> {
     }
     let (base, snapshot) = session.base()?;
     let frozen = load_review(&session, &base, &snapshot, review)?;
-    check_review_copy(&session, review, &frozen)?;
+    check_review_copy(&session, review, &base, &frozen)?;
     if frozen.result.is_empty() {
         println!("review {review} changes nothing; nothing to apply");
         return Ok(());
@@ -513,7 +562,8 @@ fn apply_review(session: &Path, review: &str) -> io::Result<()> {
     let (old, new) = affected(&base, &frozen.result);
     apply::apply(&repo, &commit, &old, &new)?;
     println!(
-        "applied review {review} (candidate {}) to {}",
+        "applied review {review} (identity {}, candidate {}) to {}",
+        frozen.record.identity.short(),
         frozen.candidate,
         repo.display()
     );
@@ -526,7 +576,12 @@ fn apply_review(session: &Path, review: &str) -> io::Result<()> {
 /// copy: those edits would silently be lost. New files, such as test
 /// artifacts, are fine. A missing copy is fine too. The saved record
 /// supplies the bytes for the patch.
-fn check_review_copy(session: &Session, review: &str, frozen: &Frozen) -> io::Result<()> {
+fn check_review_copy(
+    session: &Session,
+    review: &str,
+    base: &Tree,
+    frozen: &Frozen,
+) -> io::Result<()> {
     let copy = session.root.join(REVIEWS).join(review);
     match fs::symlink_metadata(&copy) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -542,7 +597,8 @@ fn check_review_copy(session: &Session, review: &str, frozen: &Frozen) -> io::Re
     // A build can create a large output tree. Only inspect the paths the
     // reviewer was given, including files the review was meant to delete.
     let mut changed = Vec::new();
-    for (path, file) in &frozen.tree {
+    let tree = checked_tree(base, &frozen.result)?;
+    for (path, file) in &tree {
         if files::read_tracked(&copy, path, file.executable)?.as_ref() != Some(file) {
             changed.push(path.as_str());
         }
@@ -585,8 +641,6 @@ struct Composed {
     /// Each agent's revision, in input order.
     revisions: Vec<(String, RevisionId)>,
     result: Edits,
-    /// The full resulting tree.
-    tree: Tree,
 }
 
 /// Composes the inputs with Litze. Conflicts are errors: nothing is chosen.
@@ -615,13 +669,10 @@ fn compose_inputs(base: &Tree, snapshot: &Snapshot, inputs: &Inputs) -> io::Resu
     let mut sources: Vec<&Edits> = inputs.agents.iter().map(|(_, edits)| edits).collect();
     sources.push(&borrowed);
     let result = result_edits(&candidate, base, &sources)?;
-    let tree = apply_edits(base, &result);
-    check_layout(base, &tree)?;
     Ok(Composed {
         candidate: candidate.id(),
         revisions,
         result,
-        tree,
     })
 }
 
@@ -744,6 +795,15 @@ fn new_mode(path: &str, bytes: &[u8], sources: &[&Edits]) -> io::Result<bool> {
     }
 }
 
+/// Only the commands that create or check a review directory need all
+/// files. Keep status and diff proportional to the saved edits after
+/// loading the shared base.
+fn checked_tree(base: &Tree, edits: &Edits) -> io::Result<Tree> {
+    let tree = apply_edits(base, edits);
+    check_layout(base, &tree)?;
+    Ok(tree)
+}
+
 fn apply_edits(base: &Tree, edits: &Edits) -> Tree {
     let mut tree = base.clone();
     for (path, edit) in edits {
@@ -767,10 +827,24 @@ fn check_layout(base: &Tree, tree: &Tree) -> io::Result<()> {
         known.extend(prefixes(path));
     }
     let mut spellings: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
+    // Include old spellings and parent directories even for deleted files.
+    // A review must be applicable on a case-insensitive checkout too.
+    for prefix in &known {
+        spellings
+            .entry(prefix.to_lowercase())
+            .or_default()
+            .insert(prefix);
+    }
     for path in tree.keys() {
         files::validate(path)?;
+        if !base.contains_key(path) && known.contains(path.as_str()) {
+            return Err(invalid(format!(
+                "{path} changes from a directory to a file"
+            )));
+        }
         for prefix in prefixes(path) {
-            if prefix.len() < path.len() && tree.contains_key(prefix) {
+            if prefix.len() < path.len() && (tree.contains_key(prefix) || base.contains_key(prefix))
+            {
                 return Err(invalid(format!(
                     "{prefix} would be both a file and the directory holding {path}"
                 )));
@@ -848,6 +922,8 @@ struct SessionRecord {
     base_tree: TreeId,
     agents: Vec<String>,
     base: BTreeMap<String, BaseEntry>,
+    /// CLI identity of every field above, including executable bits.
+    identity: Digest,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -868,6 +944,8 @@ enum EditRecord {
 #[serde(deny_unknown_fields)]
 struct ReviewRecord {
     format: u32,
+    /// Identity of the session this review was frozen in.
+    session: Digest,
     review: String,
     commit: String,
     base_tree: TreeId,
@@ -876,6 +954,8 @@ struct ReviewRecord {
     agents: Vec<AgentRecord>,
     borrowed: Vec<BorrowRecord>,
     result: BTreeMap<String, EditRecord>,
+    /// CLI identity of every field above, including modes and provenance.
+    identity: Digest,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -906,8 +986,7 @@ struct Session {
 
 impl Session {
     fn open(session: &Path) -> io::Result<Self> {
-        let root = session_root(session)?;
-        let root = root.canonicalize().map_err(|err| {
+        let root = session.canonicalize().map_err(|err| {
             invalid(format!(
                 "{} is not a litze session: {err}",
                 session.display()
@@ -928,6 +1007,9 @@ impl Session {
                 &file,
                 format!("format {} is not supported, only {FORMAT}", record.format),
             ));
+        }
+        if identity::session(&record) != record.identity {
+            return Err(corrupt(&file, "its identity does not match its contents"));
         }
         check_commit(&record.commit).map_err(|err| corrupt(&file, err))?;
         if record.agents.is_empty() {
@@ -989,9 +1071,21 @@ impl Session {
 
 /// A frozen review, rebuilt and verified from its records.
 struct Frozen {
+    record: ReviewRecord,
     candidate: CandidateId,
     result: Edits,
-    tree: Tree,
+}
+
+/// A stored delta must contain only real changes a workspace scan could
+/// have produced. Verify just those paths, without cloning the base per agent.
+fn valid_delta(base: &Tree, edits: &Edits) -> bool {
+    edits
+        .iter()
+        .all(|(path, edit)| match (base.get(path), edit) {
+            (None, None) => false,
+            (Some(old), Some(new)) => old.executable == new.executable && old.bytes != new.bytes,
+            _ => true,
+        })
 }
 
 fn load_review(
@@ -1010,7 +1104,16 @@ fn load_review(
     }
     let record: ReviewRecord = read_json(&file)?;
     let bad = |message: String| corrupt(&file, message);
-    if record.format != FORMAT
+    if record.format != FORMAT {
+        return Err(bad(format!(
+            "format {} is not supported, only {FORMAT}",
+            record.format
+        )));
+    }
+    if identity::review(&record) != record.identity {
+        return Err(bad("its identity does not match its contents".into()));
+    }
+    if record.session != session.record.identity
         || record.review != review
         || record.commit != session.record.commit
         || record.base_tree != session.record.base_tree
@@ -1030,9 +1133,7 @@ fn load_review(
             )));
         }
         let edits = session.load_edits(&agent.edits)?;
-        // The stored edits must be exactly what a scan would have produced.
-        let current = apply_edits(base, &edits);
-        if agent_edits(base, &current).map_err(|err| bad(err.to_string()))? != edits {
+        if !valid_delta(base, &edits) {
             return Err(bad(format!("agent {} has inconsistent edits", agent.name)));
         }
         inputs.agents.push((agent.name.clone(), edits));
@@ -1074,9 +1175,9 @@ fn load_review(
         ));
     }
     Ok(Frozen {
+        record,
         candidate: composed.candidate,
         result: composed.result,
-        tree: composed.tree,
     })
 }
 
@@ -1206,13 +1307,15 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
 fn write_new_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
     let mut bytes = serde_json::to_vec_pretty(value).map_err(io::Error::other)?;
     bytes.push(b'\n');
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(|err| annotate(&err, &path.display().to_string()))?;
-    file.write_all(&bytes)?;
-    file.sync_all()
+    let parent = path
+        .parent()
+        .ok_or_else(|| invalid("missing metadata directory"))?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    temp.write_all(&bytes)?;
+    temp.as_file().sync_all()?;
+    temp.persist_noclobber(path)
+        .map_err(|err| annotate(&err.error, &path.display().to_string()))?;
+    Ok(())
 }
 
 fn invalid(message: impl Into<String>) -> io::Error {
@@ -1350,7 +1453,10 @@ mod tests {
             ("tool", Some(file("#!", true))),
         ]);
         assert_eq!(composed.result, expected);
-        assert_eq!(composed.tree, apply_edits(&base, &expected));
+        assert_eq!(
+            checked_tree(&base, &composed.result)?,
+            apply_edits(&base, &expected)
+        );
         assert_eq!(composed.revisions.len(), 2);
         // The same inputs always give the same candidate.
         assert_eq!(
@@ -1392,7 +1498,8 @@ mod tests {
             ("one", edits(&[("x", Some(file("f", false)))])),
             ("two", edits(&[("x/y", Some(file("g", false)))])),
         ]);
-        let result = compose_inputs(&base, &snapshot, &inputs);
+        let result = compose_inputs(&base, &snapshot, &inputs)
+            .and_then(|composed| checked_tree(&base, &composed.result));
         assert!(matches!(&result, Err(err) if err.to_string().contains("directory")));
     }
 
@@ -1415,6 +1522,26 @@ mod tests {
         );
         assert_eq!(composed.revisions.len(), 1);
         Ok(())
+    }
+
+    #[test]
+    fn stored_delta_validation_matches_a_fresh_scan() {
+        let base = tree(&[("tracked", "old")]);
+        for path in ["tracked", "added"] {
+            for edit in [
+                None,
+                Some(file("old", false)),
+                Some(file("new", false)),
+                Some(file("new", true)),
+            ] {
+                let delta = edits(&[(path, edit)]);
+                let current = apply_edits(&base, &delta);
+                assert_eq!(
+                    valid_delta(&base, &delta),
+                    agent_edits(&base, &current).is_ok_and(|found| found == delta)
+                );
+            }
+        }
     }
 
     #[test]
@@ -1443,6 +1570,71 @@ mod tests {
         assert_eq!(back, record);
         let extra = text.replace("\"op\"", "\"extra\":1,\"op\"");
         assert!(serde_json::from_str::<EditRecord>(&extra).is_err());
+        Ok(())
+    }
+
+    /// A session with base `a` (plain) and `run` (executable) and agent `one`.
+    fn session_in(dir: &Path) -> io::Result<Session> {
+        let mut base = tree(&[("a", "1")]);
+        base.insert("run".into(), file("#!", true));
+        let root = dir.join("s");
+        create_private_dir(&root)?;
+        populate(&root, "/repo".into(), &"a".repeat(40), &base, &["one"])?;
+        Session::open(&root)
+    }
+
+    fn tamper(path: &Path, from: &str, to: &str) -> io::Result<()> {
+        let text = fs::read_to_string(path)?;
+        assert!(text.contains(from), "{from} not in {}", path.display());
+        fs::write(path, text.replacen(from, to, 1))
+    }
+
+    #[test]
+    fn session_identity_binds_modes_and_rejects_damage() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let session = session_in(dir.path())?;
+        assert_eq!(identity::session(&session.record), session.record.identity);
+        let file = session.meta().join(SESSION_FILE);
+        // Only the mode changes: the core tree ID still matches.
+        tamper(&file, "\"executable\": true", "\"executable\": false")?;
+        let err = Session::open(&session.root).err();
+        assert!(err.is_some_and(|err| err.to_string().contains("identity")));
+        Ok(())
+    }
+
+    #[test]
+    fn review_identity_binds_session_provenance_and_modes() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let session = session_in(dir.path())?;
+        let (base, snapshot) = session.base()?;
+        let mut inputs = agents(vec![("one", edits(&[("tool", Some(file("#!", true)))]))]);
+        inputs.borrowed.push(Borrowed {
+            repo: "/elsewhere".into(),
+            commit: "b".repeat(40),
+            source: "lib/x".into(),
+            dest: "vendor/x".into(),
+            file: file("borrowed", false),
+        });
+        let composed = compose_inputs(&base, &snapshot, &inputs)?;
+        let saved = save_review(&session, "r1", &base, &inputs, &composed)?;
+        let frozen = load_review(&session, &base, &snapshot, "r1")?;
+        assert_eq!(frozen.record.identity, saved);
+        assert_eq!(frozen.record.session, session.record.identity);
+
+        let file = session.meta().join(REVIEWS).join("r1").join(REVIEW_FILE);
+        let original = fs::read_to_string(&file)?;
+        for (from, to) in [
+            ("/elsewhere", "/other"),
+            ("\"executable\": true", "\"executable\": false"),
+            (&session.record.identity.to_string(), &"0".repeat(64)),
+        ] {
+            fs::write(&file, &original)?;
+            tamper(&file, from, to)?;
+            assert!(
+                load_review(&session, &base, &snapshot, "r1").is_err(),
+                "{from}"
+            );
+        }
         Ok(())
     }
 

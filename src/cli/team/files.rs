@@ -435,7 +435,7 @@ pub(super) fn read_tracked(root: &Path, path: &str, fallback: bool) -> io::Resul
         } else if kind.is_file() {
             return read_regular(&current, &metadata, fallback).map(Some);
         } else if kind.is_dir() {
-            return Ok(None);
+            return Err(invalid(format!("{path} was a file and is now a directory")));
         } else {
             return Err(unsupported(&current, &metadata));
         }
