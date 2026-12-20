@@ -1,30 +1,32 @@
 # Choose checks from the edits
 
-An agent updates the warehouse guide. Another changes the shipment key
-from an order ID to a request ID. Each retry gets a fresh request ID,
-so the warehouse could ship the same order twice. The guide can go out
-today. The routing change needs a stricter check.
+An agent updates the client README. Another raises `timeout_secs` in
+`http.toml` from 2 to 3. The client makes 3 attempts within a 6 s
+deadline. With a 3 s timeout, the third attempt starts when the deadline
+expires and can never return a response. The README can go out today.
+The timeout change needs a stricter check.
 
 Run `mise run policy-demo` from the Litze checkout. This
-[Morrow script](../crates/litze-ci/examples/routing.mr) chooses which
+[Morrow script](../crates/litze-ci/examples/http.mr) chooses which
 check to run on the combined edits.
 
 ```morrow
 extern fn changed(path: String) -> Bool
 
 pub fn select() -> String uses [changed] {
-    if changed("routing") {
-        "retry"
+    if changed("http.toml") {
+        "retry-budget"
     } else {
         "basic"
     }
 }
 ```
 
-The [example](../crates/litze-ci/examples/policy/fixture.rs) checks
-for a shipment key in both cases. The retry check also requires the
-order ID and rejects the request ID. These are text checks. To exercise
-real shipping code, register a [container recipe](delivery.md#build-and-test-in-separate-containers).
+The [example](../crates/litze-ci/examples/policy/http.rs) checks for
+a `timeout_secs` line in both cases. The `retry-budget` check also
+requires `attempts = 3`, `deadline_secs = 6` and `timeout_secs = 2`,
+and rejects `timeout_secs = 3`. These are text checks. To run your
+client's retry tests, register a [container recipe](delivery.md#build-and-test-in-separate-containers).
 
 ## Try a job and replay the decision
 
@@ -35,22 +37,22 @@ Morrow 1.5.1 and needs Rust 1.97 or newer. No Morrow CLI is needed.
 cargo build --locked --release -p litze-ci -p litze-mount --bins
 export PATH="$PWD/target/release:$PATH"
 work=$(mktemp -d)
-cp crates/litze-ci/examples/routing.mr "$work/"
+cp crates/litze-ci/examples/http.mr "$work/"
 cd "$work"
 mkdir store origin
-printf 'shipment_key=order_id\n' > routing
-tree=$(litze-mount import store origin routing)
+printf 'attempts = 3\ndeadline_secs = 6\ntimeout_secs = 2\n' > http.toml
+tree=$(litze-mount import store origin http.toml)
 cat > job.json <<END
 {
   "base": "$tree",
   "selector": {
-    "script": "routing.mr",
+    "script": "http.mr",
     "grants": ["changed"],
     "fuel": 10000,
     "memory": 1048576,
     "checks": {
-      "basic": {"kind":"file","path":"routing","contains":["shipment_key="],"excludes":[]},
-      "retry": {"kind":"file","path":"routing","contains":["shipment_key=order_id"],"excludes":["request_id"]}
+      "basic": {"kind":"file","path":"http.toml","contains":["timeout_secs = "],"excludes":[]},
+      "retry-budget": {"kind":"file","path":"http.toml","contains":["attempts = 3","deadline_secs = 6","timeout_secs = 2"],"excludes":["timeout_secs = 3"]}
     }
   }
 }
@@ -59,14 +61,14 @@ litze-ci plan store job.json > plan.json
 jq '.selection' plan.json > record.json
 litze-ci run store job.json local
 mv store offline
-mv routing.mr saved.mr
+mv http.mr saved.mr
 litze-ci replay record.json
 ```
 
 The baseline has no edits, so replay reports `basic`. To test drafts,
 restore the store and script. Add `revisions` and any required `decisions`
 to the job as in the [delivery guide](delivery.md#try-a-release). Run
-`plan` again. A change to `routing` now selects `retry`.
+`plan` again. A change to `http.toml` now selects `retry-budget`.
 
 ## What the script can do
 
@@ -134,7 +136,10 @@ for run in 1 2 3; do target/release/examples/policy_cost; done
 ```
 
 The [benchmark](../crates/litze-ci/examples/policy_cost.rs) uses 127
-text files of 4 KiB plus one small routing file. One revision edits
+text files of 4 KiB plus one small routing file. It keeps the older
+[routing fixture](../crates/litze-ci/examples/policy/fixture.rs) and
+[script](../crates/litze-ci/examples/routing.mr), so these numbers stay
+comparable with earlier runs. One revision edits
 that file. Both plans freeze the same snapshot and retry recipe.
 Selection also compiles and runs the script and records its decision.
 Replay starts with the decoded record in memory. It recompiles the

@@ -1,5 +1,5 @@
-//! Show the cost of using a fresh request ID for each shipment retry.
-#[path = "policy/fixture.rs"]
+//! Show why raising the HTTP timeout to 3 s breaks a 6 s deadline with 3 attempts.
+#[path = "policy/http.rs"]
 mod fixture;
 
 use litze::{Snapshot, compose};
@@ -10,30 +10,39 @@ use litze_ci::{
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let base = Snapshot::new([("routing", "shipment_key=order_id\n")]);
+    let base = Snapshot::new([(
+        "http.toml",
+        "attempts = 3\ndeadline_secs = 6\ntimeout_secs = 2\n",
+    )]);
     let rules = fixture::rules();
     let mut docs = base.fork("docs");
-    docs.write("guide", "A shipment may need several attempts.");
-    let mut tracing = base.fork("tracing");
-    tracing.write("routing", "shipment_key=request_id\n");
+    docs.write(
+        "README.md",
+        "The client retries a failed request up to 3 times.\n",
+    );
+    let mut timeout = base.fork("timeout-3s");
+    timeout.write(
+        "http.toml",
+        "attempts = 3\ndeadline_secs = 6\ntimeout_secs = 3\n",
+    );
     let doc = docs.change();
     let (plan, record) = select(&compose(&base, std::slice::from_ref(&doc))?, &rules)?;
     run(&plan, &Worker::Local)?;
     println!("Docs alone passed the {} check.", record.selected);
-    let combined = compose(&base, &[doc, tracing.change()])?;
+    let combined = compose(&base, &[doc, timeout.change()])?;
     let (plan, record) = select(&combined, &rules)?;
     println!(
-        "Routing changed. Morrow selected the {} check.",
+        "http.toml changed. Morrow selected the {} check.",
         record.selected
     );
     if run(&plan, &Worker::Local).is_ok() {
-        return Err("the request ID rule should have failed".into());
+        return Err("timeout_secs = 3 should have failed".into());
     }
-    println!("Blocked. Each retry gets a new request ID and could ship the order twice.");
+    println!("Blocked. 3 attempts of 3 s need 9 s, but the deadline is 6 s.");
     let saved = serde_json::to_vec(&record)?;
     replay(&serde_json::from_slice(&saved)?)?;
     println!(
-        "Replayed the choice offline using {} fuel units. Keep the docs and restore the order ID.",
+        "Replayed the choice offline using {} fuel units. Keep the docs and send timeout-3s back.",
         record.fuel_used
     );
     Ok(())

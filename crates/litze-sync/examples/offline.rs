@@ -1,31 +1,42 @@
-//! Two offline drafts, one review and a checked release on three stores.
+//! Two offline timeout drafts, one review and a checked release on three stores.
 
 mod support;
 
 use litze::{Check, ComposeError, Snapshot, View, compose, compose_with};
 use support::{Directory, Result, exchange};
 
+const PATH: &str = "config/http.toml";
+const BASE: &str = "attempts = 3\ndeadline_secs = 6\ntimeout_secs = 5\n";
+
+/// Reads `key = number` from the client config.
+fn setting(config: &str, key: &str) -> Option<u64> {
+    config.lines().find_map(|line| {
+        let (name, value) = line.split_once('=')?;
+        (name.trim() == key).then(|| value.trim().parse().ok())?
+    })
+}
+
 fn main() -> Result<()> {
     let root = std::env::temp_dir();
-    let delivery = Directory::new(&root)?;
-    let tracing = Directory::new(&root)?;
+    let short = Directory::new(&root)?;
+    let long = Directory::new(&root)?;
     let reviewer = Directory::new(&root)?;
-    let base = Snapshot::new([("shipping/key", "legacy_id")]);
+    let base = Snapshot::new([(PATH, BASE)]);
     let tree = reviewer.open()?.put_snapshot(&base)?;
-    for writer in [&delivery, &tracing] {
+    for writer in [&short, &long] {
         exchange(writer, &reviewer)?;
     }
-    let edit = |dir: &Directory, name, key: &str| -> Result<_> {
+    let edit = |dir: &Directory, name, timeout: &str| -> Result<_> {
         let mut store = dir.open()?;
         let mut work = store.snapshot(tree)?.fork(name);
-        work.write("shipping/key", key);
+        work.write(PATH, BASE.replace("timeout_secs = 5", timeout));
         Ok(store.put_revision(&work.change())?)
     };
-    let a = edit(&delivery, "Delivery", "order_id")?;
-    let b = edit(&tracing, "Tracing", "request_id")?;
-    println!("Offline, Delivery chose order_id and Tracing chose request_id.");
-    exchange(&tracing, &reviewer)?;
-    exchange(&delivery, &reviewer)?;
+    let a = edit(&short, "timeout-2s", "timeout_secs = 2")?;
+    let b = edit(&long, "timeout-3s", "timeout_secs = 3")?;
+    println!("Offline, one agent set timeout_secs = 2 and the other timeout_secs = 3.");
+    exchange(&long, &reviewer)?;
+    exchange(&short, &reviewer)?;
 
     let mut store = reviewer.open()?;
     let drafts = [store.revision(a)?, store.revision(b)?];
@@ -35,24 +46,36 @@ fn main() -> Result<()> {
     let choice = conflicts
         .first()
         .ok_or("missing conflict")?
-        .choose("Delivery")?;
+        .choose("timeout-2s")?;
     let decision = store.put_decision(&choice)?;
     let candidate = compose_with(&base, &drafts, &[choice])?;
-    let check = Check::new("stable shipment key", |view| {
-        if view.read_str("shipping/key") == Some("order_id") {
+    let check = Check::new("all attempts fit the deadline", |view| {
+        let config = view.read_str(PATH).unwrap_or_default();
+        let value = |key| setting(config, key).ok_or(format!("missing {key}"));
+        let (attempts, timeout, deadline) = (
+            value("attempts")?,
+            value("timeout_secs")?,
+            value("deadline_secs")?,
+        );
+        if attempts * timeout <= deadline {
             Ok(())
         } else {
-            Err("a retry can have a different request ID".into())
+            Err(format!(
+                "{attempts} attempts of {timeout} s need {} s, over the {deadline} s deadline",
+                attempts * timeout
+            ))
         }
     });
     let release = store.publish(&candidate.check(&[&check]), tree, &[a, b], &[decision])?;
-    println!("The reviewer saw both drafts, chose Delivery and checked the shipment key.");
-    for writer in [&delivery, &tracing] {
+    println!(
+        "The reviewer saw both drafts, chose timeout-2s and checked that 3 attempts fit the 6 s deadline."
+    );
+    for writer in [&short, &long] {
         exchange(writer, &reviewer)?;
         let mut peer = writer.open()?;
         let (receipt, files) = peer.restore(candidate.id())?;
         if receipt != release
-            || files.read_str("shipping/key") != Some("order_id")
+            || setting(files.read_str(PATH).unwrap_or_default(), "timeout_secs") != Some(2)
             || peer.inventory()? != store.inventory()?
         {
             return Err("the stores disagree".into());
@@ -62,7 +85,7 @@ fn main() -> Result<()> {
         "All three stores have both drafts and release {}.",
         release.candidate.short()
     );
-    let (retry, _, wire) = exchange(&delivery, &reviewer)?;
+    let (retry, _, wire) = exchange(&short, &reviewer)?;
     if retry != litze_sync::Stats::default() {
         return Err("reconnecting transferred duplicate records".into());
     }

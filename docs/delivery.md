@@ -1,9 +1,11 @@
 # Ship the file that passed
 
-A worker builds a new routing rule for the warehouse. It tests the file
-and sends the exact bytes back. You stage them, then the worker goes
-offline. You can still put the rule into service. If the reply gets
-lost, repeat the promotion. Litze can tell whether it already succeeded.
+A worker tests a new HTTP client config, `http.toml`. The client makes
+3 attempts within a 6 s deadline, so each attempt gets `timeout_secs = 2`.
+The worker sends the exact bytes back. You stage them, then the worker
+goes offline. You can still put the config into service. If the reply
+gets lost, repeat the promotion. Litze can tell whether it already
+succeeded.
 
 Run `mise run delivery-demo` from the Litze checkout to see this in a
 temporary directory. The demo uses a local check and needs no SSH account.
@@ -20,16 +22,16 @@ export PATH="$PWD/target/release:$PATH"
 work=$(mktemp -d)
 cd "$work"
 mkdir -m 700 store origin live
-printf 'shipment_key=order_id\n' > routing.conf
-tree=$(litze-mount import store origin routing.conf)
+printf 'attempts = 3\ndeadline_secs = 6\ntimeout_secs = 2\n' > http.toml
+tree=$(litze-mount import store origin http.toml)
 cat > job.json <<END
 {
   "base": "$tree",
   "recipe": {
     "kind": "file",
-    "path": "routing.conf",
-    "contains": ["shipment_key=order_id"],
-    "excludes": ["request_id"]
+    "path": "http.toml",
+    "contains": ["attempts = 3", "timeout_secs = 2"],
+    "excludes": ["timeout_secs = 3"]
   }
 }
 END
@@ -38,8 +40,12 @@ litze-ci run store job.json local
 ```
 
 The file check looks for exact byte sequences. It can check binary files.
-Here it checks the text of one rule. To test what the warehouse actually
-does on a retry, use a container recipe with your test suite.
+Here it requires `timeout_secs = 2` and rejects `timeout_secs = 3`.
+With a 3 s timeout, the third attempt starts at the 6 s deadline and can
+never return a response. The file check cannot do arithmetic. To check
+that `attempts * timeout_secs <= deadline_secs`, use a
+[container recipe](#build-and-test-in-separate-containers) with your
+client's tests.
 
 To try drafts together, include `"revisions": ["REVISION_ID", ...]` and
 optionally `"decisions": ["DECISION_ID", ...]` alongside `base`.
@@ -104,7 +110,7 @@ Try a lost reply. Close the store and repeat the same promotion.
 ```sh
 mv store offline
 litze-ci promote policy.json "$ticket" | cmp - staged.json
-litze-ci cat live | cmp - routing.conf
+litze-ci cat live | cmp - http.toml
 ```
 
 The target stores files under `artifacts/` by content ID and records
@@ -127,14 +133,18 @@ mv offline store
 image=$(podman image inspect alpine:3.22 --format '{{.Id}}')
 jq --arg image "$image" '.recipe = {
   kind:"container", image:$image, platform:"linux/amd64",
-  build:["/bin/sh","-c","tr a-z A-Z < routing.conf"],
-  test:["/bin/grep","-qx","SHIPMENT_KEY=ORDER_ID","/artifact"]
+  build:["/bin/cat","http.toml"],
+  test:["/usr/bin/awk","-F"," = ",
+    "{v[$1]=$2} END {exit v[\"attempts\"]*v[\"timeout_secs\"] > v[\"deadline_secs\"]}",
+    "/artifact"]
 }' job.json > build.json
 litze-ci run store build.json local
 ```
 
 The build runs in `/src` with the snapshot mounted read-only. Write one
-artifact to stdout and logs to stderr. A second container sees the same
+artifact to stdout and logs to stderr. Here the build copies `http.toml`
+and the test fails when 3 attempts of `timeout_secs` exceed the 6 s
+deadline. A real recipe would build your client and run its tests. A second container sees the same
 source and the artifact mounted read-only at `/artifact`. A failing command
 stops delivery. Use absolute program paths. Both steps have a writable
 temporary directory, no network and a 30-minute limit each. If the

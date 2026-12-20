@@ -1,9 +1,10 @@
 # Bring offline work back together
 
-Two agents change the shipment key while offline. Delivery uses the order
-ID. Tracing uses the request ID. When they reconnect, a reviewer can see
-both drafts, choose the order ID and check that a retry still identifies
-the same shipment. Both agents get that release and keep both drafts.
+Two agents change the HTTP client timeout while offline. Draft
+`timeout-2s` sets `timeout_secs = 2`. Draft `timeout-3s` sets
+`timeout_secs = 3`. When they reconnect, a reviewer can see both drafts,
+choose `timeout-2s` and check that 3 attempts of 2 s fit the 6 s
+deadline. Both agents get that release and keep both drafts.
 
 Run `mise run sync-demo` or use Cargo from the checkout.
 
@@ -37,20 +38,20 @@ cargo install --locked --path crates/litze-sync
 Start with a [local store](storage.md) that your Rust program has populated.
 Both directories must exist. An empty directory can receive its first copy.
 Use the store directory, never your source checkout. In this example, the SSH
-host `reviewer` has a store at `/srv/litze/shipping`. Run these commands on
+host `reviewer` has a store at `/srv/litze/http-client`. Run these commands on
 the writer’s machine.
 
 ```sh
-litze-sync status ./shipping
-litze-sync ssh ./shipping reviewer /srv/litze/shipping
-litze-sync status ./shipping
+litze-sync status ./http-client
+litze-sync ssh ./http-client reviewer /srv/litze/http-client
+litze-sync status ./http-client
 ```
 
 The command sends and receives records. Use an SSH alias or `user@host`.
 The remote path accepts ASCII letters, digits and the characters
 `._-/`. The CLI starts `litze-sync serve` over SSH for one exchange.
 It leaves no server listening. For two directories on one machine, use
-`litze-sync local ./shipping ./review-copy`.
+`litze-sync local ./http-client ./review-copy`.
 
 **If the connection drops, run the same command again.** Each side keeps
 complete records it already saved. The next exchange starts any interrupted

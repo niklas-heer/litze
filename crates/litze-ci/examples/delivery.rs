@@ -1,25 +1,28 @@
-//! Ship the verified routing rule, even if the worker has gone offline.
+//! Promote the verified HTTP client config, even if the worker has gone offline.
 use litze::{Snapshot, compose};
 use litze_ci::{Plan, Recipe, Target, Worker, run};
 
+const SLOW: &str = "attempts = 3\ndeadline_secs = 6\ntimeout_secs = 3\n";
+const FIXED: &str = "attempts = 3\ndeadline_secs = 6\ntimeout_secs = 2\n";
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
-    let base = Snapshot::new([("routing.conf", "shipment_key=request_id\n")]);
-    let mut fix = base.fork("Delivery");
-    fix.write("routing.conf", "shipment_key=order_id\n");
+    let base = Snapshot::new([("http.toml", SLOW)]);
+    let mut fix = base.fork("timeout-2s");
+    fix.write("http.toml", FIXED);
     let candidate = compose(&base, &[fix.change()])?;
     let plan = Plan::new(
         &candidate,
         Recipe::File {
-            path: "routing.conf".into(),
-            contains: vec!["shipment_key=order_id".into()],
-            excludes: vec!["request_id".into()],
+            path: "http.toml".into(),
+            contains: vec!["attempts = 3".into(), "timeout_secs = 2".into()],
+            excludes: vec!["timeout_secs = 3".into()],
         },
     )?;
     let worker = Worker::Local;
     let passed = run(&plan, &worker)?;
     println!(
-        "Verified the order ID rule. Artifact {}",
+        "Verified timeout_secs = 2. Artifact {}",
         passed.artifact().short()
     );
     let target = Target::open(dir.path())?;
@@ -36,7 +39,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(target.promote(ticket.id, approved, &worker, None)?, ticket);
     let active = target.current()?.ok_or("missing release")?;
     let artifact = target.read(active.id)?;
-    assert_eq!(artifact, b"shipment_key=order_id\n");
+    assert_eq!(artifact, FIXED.as_bytes());
     println!(
         "Live artifact {}. No rebuild needed.",
         active.artifact.short()

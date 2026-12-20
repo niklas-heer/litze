@@ -1,4 +1,6 @@
-//! A project that checks the shipment key whenever routing changes.
+//! Historical fixture for `policy_cost.rs`. Keep it and `routing.mr` unchanged
+//! so the recorded fuel, record size and timings in docs/policies.md stay
+//! comparable. The policy demo uses `policy/http.rs`.
 use litze_ci::{Recipe, policy::Selector};
 
 pub fn rules() -> Selector {

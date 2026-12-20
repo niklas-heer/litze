@@ -1,7 +1,8 @@
 # Remove obsolete drafts
 
-Alice has saved two versions of a routing change. Bob still needs the
-first version to check what happens when a shipment retries. A **hold**
+Alice has saved two versions of an HTTP client change. Bob still needs
+the first version, with `timeout_secs = 3`, to measure how often a slow
+upstream response gets cut off. A **hold**
 keeps that exact revision in the local store until the workspace releases
 it. Bob can close his workspace or work offline without losing the hold.
 

@@ -19,7 +19,7 @@ run = [
   "cargo clippy --workspace --locked --all-targets --all-features -- -D warnings",
   "cargo test --workspace --locked --all-features",
   "cargo run --locked --quiet -- demo",
-  "cargo run --locked --quiet --example warehouse",
+  "cargo run --locked --quiet --example review",
   "cargo run --locked --quiet -p litze-store --example recover",
   "cargo run --locked --quiet -p litze-sync --example offline",
   "cargo run --locked --quiet -p litze-ci --example delivery",
