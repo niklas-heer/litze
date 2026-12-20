@@ -1,0 +1,407 @@
+//! Three agents build project search; only the reviewed work comes back.
+//!
+//! Run with:
+//!
+//! ```text
+//! cargo build --locked --bin litze
+//! cargo run --locked --example agents
+//! ```
+//!
+//! The example drives the real `litze` binary from the same target profile,
+//! or the path in `LITZE_BIN`. It needs `git` and `rustc` on `PATH` and works
+//! only inside a private temporary directory: two throwaway Git repositories
+//! (an app and a design system) with a dummy identity, no signing, no hooks
+//! and no global or system Git configuration.
+//!
+//! The story: agents `api`, `ui` and `shortcuts` each edit their own copy of
+//! the app. The `first` review takes `api` and `ui` plus the design system's
+//! search icon, builds and runs the result, and is applied while `shortcuts`
+//! stays out and `api` has already moved on to a newer draft. The example
+//! then checks that the app received exactly the reviewed bytes, that its Git
+//! index is unchanged and that the excluded and newer work is still waiting.
+//!
+//! Exit codes: 0 every check passed, 1 a step or check failed.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+const DATE: &str = "1767225600 +0000";
+
+const MAIN_RS: &str = r#"mod keys;
+mod panel;
+mod search;
+
+const NOTES: [&str; 4] = [
+    "Release checklist",
+    "Search design notes",
+    "Team lunch",
+    "Research search ranking",
+];
+
+fn main() {
+    let query = std::env::args().nth(1).unwrap_or_default();
+    let hits = search::find(&NOTES, &query);
+    print!("{}", panel::render(&query, &hits));
+    if let Some(hint) = keys::hint() {
+        println!("{hint}");
+    }
+}
+"#;
+
+const SEARCH_BASE: &str = r"pub fn find<'a>(_notes: &[&'a str], _query: &str) -> Vec<&'a str> {
+    Vec::new()
+}
+";
+
+const SEARCH_FIRST: &str = r"pub fn find<'a>(notes: &[&'a str], query: &str) -> Vec<&'a str> {
+    let query = query.to_lowercase();
+    notes
+        .iter()
+        .copied()
+        .filter(|note| note.to_lowercase().contains(&query))
+        .collect()
+}
+";
+
+const SEARCH_NEXT: &str = r"pub fn find<'a>(notes: &[&'a str], query: &str) -> Vec<&'a str> {
+    let query = query.to_lowercase();
+    let mut hits: Vec<&'a str> = notes
+        .iter()
+        .copied()
+        .filter(|note| note.to_lowercase().contains(&query))
+        .collect();
+    hits.sort_by_key(|note| !note.to_lowercase().starts_with(&query));
+    hits
+}
+";
+
+const PANEL_BASE: &str = r#"pub fn render(query: &str, _hits: &[&str]) -> String {
+    format!("Search for {query:?} is not available yet\n")
+}
+"#;
+
+const PANEL_UI: &str = r#"const ICON: &str = include_str!("../assets/search.svg");
+
+pub fn render(query: &str, hits: &[&str]) -> String {
+    let title = ICON
+        .split_once("<title>")
+        .and_then(|(_, rest)| rest.split_once("</title>"))
+        .map_or("?", |(title, _)| title);
+    let mut out = format!("[{title} icon] {} result(s) for {query:?}\n", hits.len());
+    for hit in hits {
+        out.push_str("  - ");
+        out.push_str(hit);
+        out.push('\n');
+    }
+    out
+}
+"#;
+
+const KEYS_BASE: &str = r"pub fn hint() -> Option<&'static str> {
+    None
+}
+";
+
+const KEYS_SHORTCUTS: &str = r#"pub fn hint() -> Option<&'static str> {
+    Some("Press Ctrl+K to search")
+}
+"#;
+
+const ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><title>Magnifier</title><circle cx="10" cy="10" r="6" fill="none" stroke="currentColor" stroke-width="2"/><path d="m15 15 6 6" stroke="currentColor" stroke-width="2"/></svg>
+"#;
+
+const CLOSE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><title>Close</title><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="2"/></svg>
+"#;
+
+const EXPECTED_RUN: &str = "[Magnifier icon] 2 result(s) for \"search\"
+  - Search design notes
+  - Research search ranking
+";
+
+const EXPECTED_STATUS: &str = " M src/panel.rs
+ M src/search.rs
+?? assets/
+";
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("agents example failed: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<(), String> {
+    let litze = litze_binary()?;
+    let tmp = tempfile::tempdir().map_err(|e| format!("create temporary directory: {e}"))?;
+    let root = tmp
+        .path()
+        .canonicalize()
+        .map_err(|e| format!("resolve temporary directory: {e}"))?;
+    let demo = Demo::new(root, litze)?;
+    let app = demo.root.join("app");
+    let design = demo.root.join("design-system");
+    let session = demo.root.join("search");
+
+    demo.repo(
+        &app,
+        &[
+            ("src/main.rs", MAIN_RS),
+            ("src/search.rs", SEARCH_BASE),
+            ("src/panel.rs", PANEL_BASE),
+            ("src/keys.rs", KEYS_BASE),
+        ],
+    )?;
+    demo.repo(
+        &design,
+        &[("icons/search.svg", ICON), ("icons/close.svg", CLOSE_ICON)],
+    )?;
+    let index_before = demo.git(&app, &["ls-files", "--stage"])?;
+
+    println!("Three agents build project search. Commands run in the app repository.");
+    println!();
+    demo.litze(&app, &["start", "../search", "api", "ui", "shortcuts"])?;
+
+    say("Each agent edits its own copy:");
+    write(&session.join("api/src/search.rs"), SEARCH_FIRST)?;
+    println!("  api        src/search.rs  case-insensitive matching");
+    write(&session.join("ui/src/panel.rs"), PANEL_UI)?;
+    println!("  ui         src/panel.rs   result list with the search icon");
+    write(&session.join("shortcuts/src/keys.rs"), KEYS_SHORTCUTS)?;
+    println!("  shortcuts  src/keys.rs    Ctrl+K hint (not ready for review)");
+    println!();
+    demo.litze(&app, &["status", "../search"])?;
+
+    say("Review api and ui together with the design system's icon:");
+    demo.litze(
+        &app,
+        &[
+            "try",
+            "../search",
+            "first",
+            "api",
+            "ui",
+            "--from",
+            "../design-system",
+            "icons/search.svg",
+            "assets/search.svg",
+        ],
+    )?;
+
+    run_review(&demo, &session, &app)?;
+
+    say("api moves on to a newer draft after the freeze:");
+    write(&session.join("api/src/search.rs"), SEARCH_NEXT)?;
+    println!("  api        src/search.rs  prefix matches first");
+    println!();
+
+    say("Bring back exactly what was reviewed:");
+    demo.litze(&app, &["apply", "../search", "first"])?;
+    println!("$ git status --short");
+    let status = demo.git(&app, &["status", "--short", "--untracked-files=normal"])?;
+    print!("{status}");
+
+    expect_file(
+        &app.join("src/search.rs"),
+        SEARCH_FIRST,
+        "reviewed api draft",
+    )?;
+    expect_file(&app.join("src/panel.rs"), PANEL_UI, "reviewed ui panel")?;
+    expect_file(&app.join("assets/search.svg"), ICON, "design-system icon")?;
+    expect_file(&app.join("src/keys.rs"), KEYS_BASE, "untouched keys")?;
+    expect_file(&app.join("src/main.rs"), MAIN_RS, "untouched main")?;
+    expect_file(
+        &session.join("api/src/search.rs"),
+        SEARCH_NEXT,
+        "newer api draft",
+    )?;
+    expect_file(
+        &session.join("shortcuts/src/keys.rs"),
+        KEYS_SHORTCUTS,
+        "excluded shortcuts work",
+    )?;
+    if status != EXPECTED_STATUS {
+        return Err(format!(
+            "git status is {status:?}, expected {EXPECTED_STATUS:?}"
+        ));
+    }
+    if demo.git(&app, &["ls-files", "--stage"])? != index_before {
+        return Err("the app's Git index changed".to_owned());
+    }
+
+    println!();
+    println!("Checked:");
+    println!("  src/search.rs holds api's reviewed draft, not the newer one");
+    println!("  src/panel.rs and assets/search.svg match the review");
+    println!("  src/keys.rs is untouched; the Ctrl+K work waits in ../search/shortcuts");
+    println!("  the Git index is unchanged; nothing was staged or committed");
+    Ok(())
+}
+
+fn run_review(demo: &Demo, session: &Path, app: &Path) -> Result<(), String> {
+    say("Build and run the review copy:");
+    let review = session.join("reviews/first");
+    let bin_dir = demo.root.join("bin");
+    fs::create_dir(&bin_dir).map_err(|e| format!("create {}: {e}", bin_dir.display()))?;
+    let binary = bin_dir.join(format!("search{}", std::env::consts::EXE_SUFFIX));
+    let binary_arg = path_str(&binary)?;
+    println!(
+        "$ (cd ../search/reviews/first && rustc --edition 2021 -o ../../../bin/search src/main.rs)"
+    );
+    demo.run(
+        &review,
+        Path::new("rustc"),
+        &["--edition", "2021", "-o", binary_arg, "src/main.rs"],
+    )?;
+    println!("$ ../bin/search search");
+    let output = demo.run(app, &binary, &["search"])?;
+    print!("{output}");
+    if output != EXPECTED_RUN {
+        return Err(format!(
+            "review build printed {output:?}, expected {EXPECTED_RUN:?}"
+        ));
+    }
+
+    Ok(())
+}
+
+/// Runs commands inside the private directory with an isolated Git setup.
+struct Demo {
+    root: PathBuf,
+    litze: PathBuf,
+    git_config: PathBuf,
+    hooks: PathBuf,
+}
+
+impl Demo {
+    fn new(root: PathBuf, litze: PathBuf) -> Result<Self, String> {
+        let git_config = root.join("empty.gitconfig");
+        write(&git_config, "")?;
+        let hooks = root.join("no-hooks");
+        Ok(Self {
+            root,
+            litze,
+            git_config,
+            hooks,
+        })
+    }
+
+    /// Creates a repository with one commit holding `files`.
+    fn repo(&self, dir: &Path, files: &[(&str, &str)]) -> Result<(), String> {
+        for (path, contents) in files {
+            write(&dir.join(path), contents)?;
+        }
+        let hooks = path_str(&self.hooks)?;
+        self.git(dir, &["init", "--quiet"])?;
+        for (key, value) in [
+            ("user.name", "Example Agent"),
+            ("user.email", "agent@example.invalid"),
+            ("commit.gpgsign", "false"),
+            ("tag.gpgsign", "false"),
+            ("core.hooksPath", hooks),
+        ] {
+            self.git(dir, &["config", "--local", key, value])?;
+        }
+        self.git(dir, &["add", "--all"])?;
+        self.git(
+            dir,
+            &["commit", "--quiet", "--no-verify", "-m", "Initial commit"],
+        )?;
+        Ok(())
+    }
+
+    fn git(&self, dir: &Path, args: &[&str]) -> Result<String, String> {
+        self.run(dir, Path::new("git"), args)
+    }
+
+    /// Prints a litze command and its output as a user would see them.
+    fn litze(&self, dir: &Path, args: &[&str]) -> Result<(), String> {
+        println!("$ litze {}", args.join(" "));
+        let output = self.run(dir, &self.litze, args)?;
+        print!("{}", self.shown(&output));
+        println!();
+        Ok(())
+    }
+
+    fn run(&self, dir: &Path, program: &Path, args: &[&str]) -> Result<String, String> {
+        let output = Command::new(program)
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", &self.git_config)
+            .env("GIT_AUTHOR_DATE", DATE)
+            .env("GIT_COMMITTER_DATE", DATE)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .output()
+            .map_err(|e| format!("run {}: {e}", program.display()))?;
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        if output.status.success() {
+            Ok(stdout)
+        } else {
+            Err(format!(
+                "`{} {}` failed with {}:\n{}{}",
+                program.display(),
+                args.join(" "),
+                output.status,
+                self.shown(&stdout),
+                self.shown(&String::from_utf8_lossy(&output.stderr)),
+            ))
+        }
+    }
+
+    /// Hides the random temporary path so the transcript stays stable.
+    fn shown(&self, text: &str) -> String {
+        text.replace(&*self.root.to_string_lossy(), "$TMP")
+    }
+}
+
+fn litze_binary() -> Result<PathBuf, String> {
+    if let Some(path) = std::env::var_os("LITZE_BIN") {
+        return std::path::absolute(PathBuf::from(path))
+            .map_err(|e| format!("resolve LITZE_BIN: {e}"));
+    }
+    let exe = std::env::current_exe().map_err(|e| format!("locate example binary: {e}"))?;
+    let profile = exe
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("cannot find the target profile directory")?;
+    let binary = profile.join(format!("litze{}", std::env::consts::EXE_SUFFIX));
+    if binary.is_file() {
+        Ok(binary)
+    } else {
+        Err(format!(
+            "{} not found; run `cargo build --locked --bin litze` first or set LITZE_BIN",
+            binary.display()
+        ))
+    }
+}
+
+fn say(text: &str) {
+    println!("# {text}");
+}
+
+fn write(path: &Path, contents: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("create {}: {e}", parent.display()))?;
+    }
+    fs::write(path, contents).map_err(|e| format!("write {}: {e}", path.display()))
+}
+
+fn expect_file(path: &Path, expected: &str, what: &str) -> Result<(), String> {
+    let actual = fs::read(path).map_err(|e| format!("read {what} at {}: {e}", path.display()))?;
+    if actual == expected.as_bytes() {
+        Ok(())
+    } else {
+        Err(format!("{} does not hold the {what}", path.display()))
+    }
+}
+
+fn path_str(path: &Path) -> Result<&str, String> {
+    path.to_str()
+        .ok_or_else(|| format!("{} is not valid UTF-8", path.display()))
+}

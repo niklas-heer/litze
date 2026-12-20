@@ -1,0 +1,623 @@
+//! End-to-end tests for the `litze` team workflow: `start`, `status`, `try`,
+//! `diff` and `apply`, driven through the real binary against private Git
+//! fixtures in temporary directories.
+
+use std::error::Error;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+/// Isolate Git from the user's configuration and environment.
+fn isolate(cmd: &mut Command, home: &Path) {
+    cmd.env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", home.join("gitconfig"))
+        .env("HOME", home)
+        .env("GIT_AUTHOR_NAME", "Test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+        .env("GIT_COMMITTER_NAME", "Test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE");
+}
+
+struct Fixture {
+    _tmp: tempfile::TempDir,
+    root: PathBuf,
+    repo: PathBuf,
+    session: PathBuf,
+}
+
+impl Fixture {
+    /// A committed repository with a text file, an executable script, a file
+    /// to delete and a `.gitignore` for generated output.
+    fn new() -> Result<Self, Box<dyn Error>> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().to_path_buf();
+        let repo = root.join("repo");
+        fs::create_dir(&repo)?;
+        let fixture = Self {
+            session: root.join("sess"),
+            repo,
+            root,
+            _tmp: tmp,
+        };
+        fixture.git(&fixture.repo, &["init", "-q"])?;
+        write(&fixture.repo, "a.txt", "one\ntwo\nthree\n")?;
+        write(&fixture.repo, "b.txt", "alpha\nbeta\n")?;
+        write(&fixture.repo, "c.txt", "remove me\n")?;
+        write(&fixture.repo, "dir/d.txt", "nested\n")?;
+        write(&fixture.repo, ".gitignore", "target/\n")?;
+        write(&fixture.repo, "run.sh", "#!/bin/sh\necho hi\n")?;
+        make_executable(&fixture.repo.join("run.sh"))?;
+        fixture.commit(&fixture.repo, "base")?;
+        Ok(fixture)
+    }
+
+    fn git(&self, dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
+        let mut cmd = Command::new("git");
+        cmd.current_dir(dir).args(args);
+        isolate(&mut cmd, &self.root);
+        let out = cmd.output()?;
+        if !out.status.success() {
+            return Err(format!("git {args:?} failed: {}", text(&out.stderr)).into());
+        }
+        Ok(text(&out.stdout))
+    }
+
+    fn commit(&self, dir: &Path, message: &str) -> TestResult {
+        self.git(dir, &["add", "-A"])?;
+        self.git(dir, &["commit", "-q", "-m", message])?;
+        Ok(())
+    }
+
+    fn litze(&self, cwd: &Path, args: &[&str]) -> Result<Output, Box<dyn Error>> {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_litze"));
+        cmd.current_dir(cwd).args(args);
+        isolate(&mut cmd, &self.root);
+        Ok(cmd.output()?)
+    }
+
+    /// Run a command that must succeed and return its stdout.
+    fn ok(&self, cwd: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
+        let out = self.litze(cwd, args)?;
+        if !out.status.success() {
+            return Err(format!(
+                "litze {args:?} failed\nstdout: {}\nstderr: {}",
+                text(&out.stdout),
+                text(&out.stderr)
+            )
+            .into());
+        }
+        Ok(text(&out.stdout))
+    }
+
+    /// Run a command that must fail with a message on stderr.
+    fn fails(&self, cwd: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
+        let out = self.litze(cwd, args)?;
+        if out.status.success() {
+            return Err(format!(
+                "litze {args:?} unexpectedly succeeded: {}",
+                text(&out.stdout)
+            )
+            .into());
+        }
+        let stderr = text(&out.stderr);
+        if stderr.trim().is_empty() {
+            return Err(format!("litze {args:?} failed without a message on stderr").into());
+        }
+        Ok(stderr)
+    }
+
+    fn sess(&self) -> &str {
+        self.session.to_str().unwrap_or_default()
+    }
+
+    fn agent(&self, name: &str) -> PathBuf {
+        self.session.join(name)
+    }
+
+    fn start(&self, agents: &[&str]) -> Result<String, Box<dyn Error>> {
+        let mut args = vec!["start", self.sess()];
+        args.extend_from_slice(agents);
+        self.ok(&self.repo, &args)
+    }
+
+    fn try_review(&self, review: &str, agents: &[&str]) -> Result<String, Box<dyn Error>> {
+        let mut args = vec!["try", self.sess(), review];
+        args.extend_from_slice(agents);
+        self.ok(&self.repo, &args)
+    }
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn write(root: &Path, rel: &str, content: &str) -> TestResult {
+    let path = root.join(rel);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, content)?;
+    Ok(())
+}
+
+fn read(root: &Path, rel: &str) -> Result<String, Box<dyn Error>> {
+    Ok(fs::read_to_string(root.join(rel))?)
+}
+
+#[cfg(unix)]
+fn make_executable(path: &Path) -> TestResult {
+    use std::os::unix::fs::PermissionsExt;
+    let mut perms = fs::metadata(path)?.permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(path, perms)?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn make_executable(_path: &Path) -> TestResult {
+    Ok(())
+}
+
+#[cfg(unix)]
+fn is_executable(path: &Path) -> Result<bool, Box<dyn Error>> {
+    use std::os::unix::fs::PermissionsExt;
+    Ok(fs::metadata(path)?.permissions().mode() & 0o111 != 0)
+}
+
+/// Two agents with disjoint edits: one modifies and adds, the other modifies
+/// and deletes.
+fn disjoint_edits(f: &Fixture) -> TestResult {
+    f.start(&["a1", "a2"])?;
+    write(&f.agent("a1"), "a.txt", "one\nTWO\nthree\n")?;
+    write(&f.agent("a1"), "new.txt", "brand new\n")?;
+    write(&f.agent("a2"), "b.txt", "alpha\nBETA\n")?;
+    fs::remove_file(f.agent("a2").join("c.txt"))?;
+    Ok(())
+}
+
+#[test]
+fn story_start_status_try_diff_apply() -> TestResult {
+    let f = Fixture::new()?;
+    // Dirty and untracked content in the original must not reach the copies.
+    write(&f.repo, "a.txt", "dirty\n")?;
+    write(&f.repo, "secret.txt", "untracked secret\n")?;
+
+    f.start(&["a1", "a2"])?;
+    for agent in ["a1", "a2"] {
+        let dir = f.agent(agent);
+        assert_eq!(
+            read(&dir, "a.txt")?,
+            "one\ntwo\nthree\n",
+            "{agent} copies HEAD bytes"
+        );
+        assert_eq!(read(&dir, "dir/d.txt")?, "nested\n");
+        assert!(
+            !dir.join("secret.txt").exists(),
+            "{agent} must not get untracked files"
+        );
+        assert!(
+            !dir.join(".git").exists(),
+            "{agent} copy must not contain .git"
+        );
+        #[cfg(unix)]
+        assert!(
+            is_executable(&dir.join("run.sh"))?,
+            "{agent} keeps executable bit"
+        );
+    }
+    assert!(!f.session.starts_with(&f.repo));
+
+    // Restore the original so apply sees the committed bytes.
+    f.git(&f.repo, &["checkout", "--", "a.txt"])?;
+    fs::remove_file(f.repo.join("secret.txt"))?;
+
+    write(&f.agent("a1"), "a.txt", "one\nTWO\nthree\n")?;
+    write(&f.agent("a1"), "new.txt", "brand new\n")?;
+    write(&f.agent("a2"), "b.txt", "alpha\nBETA\n")?;
+    fs::remove_file(f.agent("a2").join("c.txt"))?;
+
+    let status = f.ok(&f.repo, &["status", f.sess()])?;
+    for needle in ["a1", "a2", "a.txt", "new.txt", "b.txt", "c.txt"] {
+        assert!(
+            status.contains(needle),
+            "status mentions {needle}:\n{status}"
+        );
+    }
+
+    let out = f.try_review("r1", &["a1", "a2"])?;
+    let review_dir = f.session.join("reviews").join("r1");
+    assert!(
+        out.contains("a1") && out.contains("a2"),
+        "try names agents:\n{out}"
+    );
+    assert!(
+        out.contains(review_dir.to_str().unwrap_or("reviews/r1")),
+        "try prints review directory:\n{out}"
+    );
+    assert_eq!(read(&review_dir, "a.txt")?, "one\nTWO\nthree\n");
+    assert_eq!(read(&review_dir, "b.txt")?, "alpha\nBETA\n");
+    assert_eq!(read(&review_dir, "new.txt")?, "brand new\n");
+    assert!(!review_dir.join("c.txt").exists());
+
+    let status = f.ok(&f.repo, &["status", f.sess()])?;
+    assert!(
+        status.contains("r1"),
+        "status lists frozen review:\n{status}"
+    );
+
+    let diff = f.ok(&f.repo, &["diff", f.sess(), "r1"])?;
+    for needle in [
+        "a/a.txt",
+        "b/new.txt",
+        "b/b.txt",
+        "a/c.txt",
+        "+TWO",
+        "+BETA",
+    ] {
+        assert!(diff.contains(needle), "diff contains {needle}:\n{diff}");
+    }
+    assert!(
+        !diff.contains("run.sh"),
+        "diff omits unchanged files:\n{diff}"
+    );
+
+    // Edits after the freeze must not leak into the applied result.
+    write(&f.agent("a1"), "a.txt", "later edit\n")?;
+    // An unrelated dirty edit in the original must survive apply.
+    write(&f.repo, "dir/d.txt", "user work\n")?;
+
+    let applied = f.ok(&f.repo, &["apply", f.sess(), "r1"])?;
+    for needle in ["a.txt", "b.txt", "new.txt", "c.txt"] {
+        assert!(
+            applied.contains(needle),
+            "apply prints {needle}:\n{applied}"
+        );
+    }
+    assert_eq!(read(&f.repo, "a.txt")?, "one\nTWO\nthree\n");
+    assert_eq!(read(&f.repo, "b.txt")?, "alpha\nBETA\n");
+    assert_eq!(read(&f.repo, "new.txt")?, "brand new\n");
+    assert!(!f.repo.join("c.txt").exists());
+    assert_eq!(read(&f.repo, "dir/d.txt")?, "user work\n");
+    #[cfg(unix)]
+    assert!(is_executable(&f.repo.join("run.sh"))?);
+
+    // Nothing staged or committed.
+    assert_eq!(f.git(&f.repo, &["diff", "--cached", "--name-only"])?, "");
+    assert_eq!(
+        f.git(&f.repo, &["rev-list", "--count", "HEAD"])?.trim(),
+        "1"
+    );
+    Ok(())
+}
+
+#[test]
+fn try_borrows_file_from_other_repo_and_survives_its_removal() -> TestResult {
+    let f = Fixture::new()?;
+    let other = f.root.join("other");
+    fs::create_dir(&other)?;
+    f.git(&other, &["init", "-q"])?;
+    write(&other, "lib/util.txt", "borrowed\n")?;
+    f.commit(&other, "other")?;
+    let other_head = f.git(&other, &["rev-parse", "HEAD"])?;
+    // Uncommitted change in the other repo must not be borrowed.
+    write(&other, "lib/util.txt", "uncommitted\n")?;
+
+    f.start(&["a1"])?;
+    write(&f.agent("a1"), "a.txt", "changed\n")?;
+    let other_str = other.to_str().unwrap_or_default();
+    let out = f.ok(
+        &f.repo,
+        &[
+            "try",
+            f.sess(),
+            "r1",
+            "a1",
+            "--from",
+            other_str,
+            "lib/util.txt",
+            "vendor/util.txt",
+        ],
+    )?;
+    assert!(
+        out.contains(other_head.trim()),
+        "try prints provenance commit:\n{out}"
+    );
+    assert!(
+        out.contains("lib/util.txt"),
+        "try prints provenance path:\n{out}"
+    );
+
+    fs::remove_dir_all(&other)?;
+    fs::remove_dir_all(f.agent("a1"))?;
+
+    let diff = f.ok(&f.repo, &["diff", f.sess(), "r1"])?;
+    assert!(diff.contains("vendor/util.txt"), "{diff}");
+    f.ok(&f.repo, &["apply", f.sess(), "r1"])?;
+    assert_eq!(read(&f.repo, "vendor/util.txt")?, "borrowed\n");
+    assert_eq!(read(&f.repo, "a.txt")?, "changed\n");
+    Ok(())
+}
+
+#[test]
+fn try_refuses_borrow_onto_existing_path() -> TestResult {
+    let f = Fixture::new()?;
+    let other = f.root.join("other");
+    fs::create_dir(&other)?;
+    f.git(&other, &["init", "-q"])?;
+    write(&other, "x.txt", "x\n")?;
+    f.commit(&other, "other")?;
+    f.start(&["a1"])?;
+    let other_str = other.to_str().unwrap_or_default();
+    f.fails(
+        &f.repo,
+        &[
+            "try",
+            f.sess(),
+            "r1",
+            "a1",
+            "--from",
+            other_str,
+            "x.txt",
+            "a.txt",
+        ],
+    )?;
+    f.fails(
+        &f.repo,
+        &[
+            "try",
+            f.sess(),
+            "r2",
+            "a1",
+            "--from",
+            other_str,
+            "x.txt",
+            "../x.txt",
+        ],
+    )?;
+    f.fails(
+        &f.repo,
+        &[
+            "try",
+            f.sess(),
+            "r3",
+            "a1",
+            "--from",
+            other_str,
+            "missing.txt",
+            "y.txt",
+        ],
+    )?;
+    Ok(())
+}
+
+#[test]
+fn conflicting_agents_are_reported_and_never_autochosen() -> TestResult {
+    let f = Fixture::new()?;
+    f.start(&["a1", "a2"])?;
+    write(&f.agent("a1"), "a.txt", "one\nLEFT\nthree\n")?;
+    write(&f.agent("a2"), "a.txt", "one\nRIGHT\nthree\n")?;
+
+    let status = f.ok(&f.repo, &["status", f.sess()])?;
+    assert!(status.contains("a1") && status.contains("a2") && status.contains("a.txt"));
+
+    let stderr = f.fails(&f.repo, &["try", f.sess(), "r1", "a1", "a2"])?;
+    assert!(
+        stderr.contains("a.txt"),
+        "conflict names the path:\n{stderr}"
+    );
+    assert_eq!(read(&f.repo, "a.txt")?, "one\ntwo\nthree\n");
+    // The failed review cannot be applied.
+    f.fails(&f.repo, &["apply", f.sess(), "r1"])?;
+
+    // Each side alone still composes.
+    let out = f.try_review("left", &["a1"])?;
+    assert!(out.contains("a1"));
+    f.ok(&f.repo, &["apply", f.sess(), "left"])?;
+    assert_eq!(read(&f.repo, "a.txt")?, "one\nLEFT\nthree\n");
+    Ok(())
+}
+
+#[test]
+fn start_rejects_bad_input() -> TestResult {
+    let f = Fixture::new()?;
+    // Missing agents, unsafe or reserved names, duplicates.
+    f.fails(&f.repo, &["start", f.sess()])?;
+    f.fails(&f.repo, &["start", f.sess(), "../evil"])?;
+    f.fails(&f.repo, &["start", f.sess(), "-dash"])?;
+    f.fails(&f.repo, &["start", f.sess(), "reviews"])?;
+    f.fails(&f.repo, &["start", f.sess(), "a1", "a1"])?;
+    // Not from the repository root.
+    f.fails(&f.repo.join("dir"), &["start", f.sess(), "a1"])?;
+    assert!(!f.session.exists(), "failed starts leave no session");
+
+    // Existing session is never replaced, and its contents survive.
+    f.start(&["a1"])?;
+    write(&f.agent("a1"), "a.txt", "keep\n")?;
+    f.fails(&f.repo, &["start", f.sess(), "a2"])?;
+    assert_eq!(read(&f.agent("a1"), "a.txt")?, "keep\n");
+
+    // A pre-existing foreign directory is not taken over.
+    let foreign = f.root.join("foreign");
+    write(&foreign, "mine.txt", "mine\n")?;
+    f.fails(
+        &f.repo,
+        &["start", foreign.to_str().unwrap_or_default(), "a1"],
+    )?;
+    assert_eq!(read(&foreign, "mine.txt")?, "mine\n");
+    Ok(())
+}
+
+#[test]
+fn try_rejects_bad_selection_and_reused_names() -> TestResult {
+    let f = Fixture::new()?;
+    disjoint_edits(&f)?;
+    f.fails(&f.repo, &["try", f.sess(), "r1"])?;
+    f.fails(&f.repo, &["try", f.sess(), "r1", "ghost"])?;
+    f.fails(&f.repo, &["try", f.sess(), "../r1", "a1"])?;
+    f.try_review("r1", &["a1"])?;
+    write(
+        &f.session.join("reviews").join("r1"),
+        "a.txt",
+        "test tweak\n",
+    )?;
+    // Review names are reserved even across different selections.
+    f.fails(&f.repo, &["try", f.sess(), "r1", "a2"])?;
+    assert_eq!(
+        read(&f.session.join("reviews").join("r1"), "a.txt")?,
+        "test tweak\n"
+    );
+    f.fails(&f.repo, &["diff", f.sess(), "nope"])?;
+    Ok(())
+}
+
+#[test]
+fn apply_refuses_changed_original_without_partial_writes() -> TestResult {
+    let f = Fixture::new()?;
+    disjoint_edits(&f)?;
+    f.try_review("r1", &["a1", "a2"])?;
+
+    // The user edited a file the review also changes.
+    write(&f.repo, "a.txt", "user edit\n")?;
+    let stderr = f.fails(&f.repo, &["apply", f.sess(), "r1"])?;
+    assert!(stderr.contains("a.txt"), "{stderr}");
+    assert_eq!(read(&f.repo, "a.txt")?, "user edit\n");
+    assert_eq!(read(&f.repo, "b.txt")?, "alpha\nbeta\n");
+    assert!(f.repo.join("c.txt").exists());
+    assert!(!f.repo.join("new.txt").exists());
+    Ok(())
+}
+
+#[test]
+fn apply_refuses_existing_file_at_added_path() -> TestResult {
+    let f = Fixture::new()?;
+    disjoint_edits(&f)?;
+    f.try_review("r1", &["a1"])?;
+    write(&f.repo, "new.txt", "untracked user file\n")?;
+    f.fails(&f.repo, &["apply", f.sess(), "r1"])?;
+    assert_eq!(read(&f.repo, "new.txt")?, "untracked user file\n");
+    assert_eq!(read(&f.repo, "a.txt")?, "one\ntwo\nthree\n");
+    Ok(())
+}
+
+#[test]
+fn apply_refuses_staged_change_to_affected_path() -> TestResult {
+    let f = Fixture::new()?;
+    disjoint_edits(&f)?;
+    f.try_review("r1", &["a2"])?;
+    write(&f.repo, "b.txt", "staged\n")?;
+    f.git(&f.repo, &["add", "b.txt"])?;
+    write(&f.repo, "b.txt", "alpha\nbeta\n")?;
+    f.fails(&f.repo, &["apply", f.sess(), "r1"])?;
+    assert_eq!(
+        f.git(&f.repo, &["diff", "--cached", "--name-only"])?.trim(),
+        "b.txt"
+    );
+    assert!(f.repo.join("c.txt").exists());
+    Ok(())
+}
+
+#[test]
+fn apply_refuses_moved_head_and_wrong_directory() -> TestResult {
+    let f = Fixture::new()?;
+    disjoint_edits(&f)?;
+    f.try_review("r1", &["a2"])?;
+    f.fails(&f.repo.join("dir"), &["apply", f.sess(), "r1"])?;
+    write(&f.repo, "unrelated.txt", "x\n")?;
+    f.commit(&f.repo, "move head")?;
+    f.fails(&f.repo, &["apply", f.sess(), "r1"])?;
+    assert_eq!(read(&f.repo, "b.txt")?, "alpha\nbeta\n");
+    Ok(())
+}
+
+#[test]
+fn apply_refuses_tracked_edit_in_review_but_allows_generated_files() -> TestResult {
+    let f = Fixture::new()?;
+    disjoint_edits(&f)?;
+    f.try_review("clean", &["a1"])?;
+    f.try_review("touched", &["a2"])?;
+
+    // Generated test output in an ignored directory is fine.
+    write(
+        &f.session.join("reviews").join("clean"),
+        "target/out.log",
+        "built\n",
+    )?;
+    f.ok(&f.repo, &["apply", f.sess(), "clean"])?;
+    assert_eq!(read(&f.repo, "a.txt")?, "one\nTWO\nthree\n");
+    assert!(
+        !f.repo.join("target").exists(),
+        "generated files are not applied"
+    );
+
+    // A hand edit to a reviewed source means the review is no longer the frozen candidate.
+    write(
+        &f.session.join("reviews").join("touched"),
+        "b.txt",
+        "hand edit\n",
+    )?;
+    f.fails(&f.repo, &["apply", f.sess(), "touched"])?;
+    assert_eq!(read(&f.repo, "b.txt")?, "alpha\nbeta\n");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinks_in_agent_workspace_are_rejected() -> TestResult {
+    let f = Fixture::new()?;
+    f.start(&["a1"])?;
+    write(&f.root, "outside.txt", "secret\n")?;
+    std::os::unix::fs::symlink(f.root.join("outside.txt"), f.agent("a1").join("link.txt"))?;
+    f.fails(&f.repo, &["try", f.sess(), "r1", "a1"])?;
+    assert!(!f.repo.join("link.txt").exists());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn executable_bit_change_is_carried_or_refused_never_lost() -> TestResult {
+    let f = Fixture::new()?;
+    f.start(&["a1"])?;
+    write(&f.agent("a1"), "b.txt", "#!/bin/sh\n")?;
+    make_executable(&f.agent("a1").join("b.txt"))?;
+    let out = f.litze(&f.repo, &["try", f.sess(), "r1", "a1"])?;
+    if out.status.success() {
+        f.ok(&f.repo, &["apply", f.sess(), "r1"])?;
+        assert_eq!(read(&f.repo, "b.txt")?, "#!/bin/sh\n");
+        assert!(is_executable(&f.repo.join("b.txt"))?);
+    } else {
+        assert_ne!(text(&out.stderr).trim(), "");
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn try_refuses_a_replaced_agent_directory() -> TestResult {
+    let f = Fixture::new()?;
+    f.start(&["api"])?;
+    fs::rename(f.agent("api"), f.root.join("elsewhere"))?;
+    std::os::unix::fs::symlink(f.root.join("elsewhere"), f.agent("api"))?;
+    f.fails(&f.repo, &["try", f.sess(), "first", "api"])?;
+    assert!(!f.session.join("reviews/first").exists());
+    Ok(())
+}
+
+#[test]
+fn apply_checks_deletions_in_the_review_copy() -> TestResult {
+    let f = Fixture::new()?;
+    f.start(&["api"])?;
+    fs::remove_file(f.agent("api").join("c.txt"))?;
+    f.try_review("first", &["api"])?;
+    write(&f.session.join("reviews/first"), "c.txt", "restored")?;
+    f.fails(&f.repo, &["apply", f.sess(), "first"])?;
+    assert_eq!(read(&f.repo, "c.txt")?, "remove me\n");
+    fs::remove_dir_all(f.session.join("reviews/first"))?;
+    f.ok(&f.repo, &["apply", f.sess(), "first"])?;
+    assert!(!f.repo.join("c.txt").exists());
+    Ok(())
+}

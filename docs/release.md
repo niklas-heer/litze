@@ -18,11 +18,12 @@ cd litze
 git rev-parse HEAD
 cargo install --locked --path .
 litze version
-litze example | litze diagnose --budget 8 --json
+litze help
 ```
 
 Make sure Cargo’s bin directory is on your PATH. To try the command
-without installing it, run `cargo run --locked -- demo` in the checkout.
+without installing it, run the [three-agent example](agents.md#try-it-in-a-temporary-project)
+in the checkout.
 
 Save the commit printed by `git rev-parse HEAD`. Different builds can
 print the same version. Use the same commit when you compare results
@@ -39,6 +40,8 @@ without Morrow.
 
 | Question | What to try | Current limit |
 | --- | --- | --- |
+| Can I run two agents’ drafts while the third keeps editing? | [Try a named review](agents.md#run-two-drafts-together) | Pause writes in the selected directories during capture. |
+| Can I reuse one file from another project? | [Borrow an icon](agents.md#bring-in-a-file-from-another-repository) | The file comes from a local commit. The destination must be new. |
 | Which changes break a check together? | [Diagnose a change set](cli.md#diagnose) | The CLI reads text and runs built-in checks. Each request supplies its own base. |
 | Can I keep working during review? | [Check two Git branches](cli.md#review-two-git-branches-without-switching) | The example reads two named files from commits. You supply the paths and the check. |
 | Can a reviewer reopen the exact version I tested? | [Save a revision and a checked result](storage.md) | Use a trusted local directory. A release in this store records a checked combination of edits. |
@@ -52,9 +55,8 @@ working against years of history.
 
 ## Before the first tag
 
-A reviewer should be able to install the exact revision and reproduce
-a failing combination. They should be able to verify a passing alternative
-without changing their checkout.
+A reviewer should be able to install the exact revision, run two agents’
+edits side by side and keep the chosen version after the agents move on.
 
 1. Choose the supported library and CLI surface. State which JSON fields,
    identifiers and saved formats can change between preview versions.
@@ -66,12 +68,11 @@ without changing their checkout.
 
 ## Before trusting a project to Litze
 
-The [longer-term goal](vision.md) is to let people and agents try
-each other’s work while everyone keeps editing. We still need a convenient
-way to import a real project, review a selection and apply the accepted
-tree back to that project. We also need a tested upgrade and backup
-procedure, access controls for collaborators who don’t trust each other,
-and evidence from long-lived projects with concurrent writers.
+The [agent workflow](agents.md) covers a single checkout and a fixed
+base commit. We still need to carry active drafts across base updates,
+recover from interrupted multi-file writes and support more Git file
+types. We need tested backups and upgrades, permissions for collaborators
+and evidence from [teams using Litze every day](vision.md#would-this-save-time).
 
 A reviewer who accepts the wrong bytes or loses an edit has found a
 release blocker, whatever the benchmark scores say.

@@ -4,6 +4,7 @@ mod checks;
 mod demo;
 mod report;
 mod request;
+mod team;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
@@ -30,7 +31,15 @@ const EXIT_STALE: u8 = 4;
 const USAGE: &str = "\
 Usage: litze <command>
 
-Commands:
+Agent workspaces (run start and apply from the Git project root):
+  start SESSION AGENT...           Give each agent a directory based on HEAD
+  status SESSION                   See each agent's edits and saved reviews
+  try SESSION REVIEW AGENT...      Freeze selected edits in SESSION/reviews/REVIEW
+      [--from REPO SOURCE DEST]    Include a file from another local Git commit
+  diff SESSION REVIEW              Print the frozen changes as a patch
+  apply SESSION REVIEW             Bring reviewed changes back without staging
+
+Examples and JSON commands:
   demo [--json]                    Show two agents whose changes pass alone and fail together
   example                          Print an example JSON request
   compose --json                   Combine the request's changes (request on stdin)
@@ -113,6 +122,15 @@ struct Outcome {
 pub fn run(args: &[String]) -> ExitCode {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
+        ["start" | "status" | "try" | "diff" | "apply", ..] => {
+            return match team::run(args) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("litze: {err}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         [] | ["help" | "-h" | "--help"] => {
             print!("{USAGE}");
             return ExitCode::SUCCESS;

@@ -43,6 +43,13 @@ combinations we try on the way there are useful for a few minutes.
 
 ## What Litze does today
 
+[Start a session](agents.md) in a Git project. Give agents separate
+directories and save combinations of their drafts by name. Run the
+app in one of those directories. Apply a review as unstaged changes
+when you want to keep it. The CLI can also take a file from another
+local repository at a specific commit. You get a copy, with no automatic
+updates from the other project.
+
 In the [Rust library](../src/lib.rs), start with one snapshot of paths and
 bytes. Fork a private workspace for each contributor. Freeze each set of
 edits as a revision and select the revisions to check together. Litze

@@ -1,9 +1,12 @@
 # Litze command line for agents
 
-The `litze` binary reads one JSON request on standard input and prints one
+Use [agent workspaces](agents.md) to coordinate edits in real directories.
+This page covers the separate JSON interface for integrations.
+
+The JSON commands read one request on standard input and print one
 JSON document on standard output. Agents use it to combine named edits
 against a base, run built-in checks, resolve conflicts and search for
-changes that fail together. It never runs shell commands. For saved
+changes that fail together. These checks never run shell commands. For saved
 drafts and releases, use the separate [litze-sync command](sync.md).
 
 Every request and response carries `"version": 1`. A response is a single
