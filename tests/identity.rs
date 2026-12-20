@@ -472,3 +472,19 @@ fn candidate_and_evidence_identities_bind_inputs_and_outcomes() {
     let alone = compose(&base, &[a.change()]).unwrap();
     assert_ne!(passed.evidence_id(), alone.check(&[&pass]).evidence_id());
 }
+
+#[test]
+fn checking_a_snapshot_has_no_synthetic_revision() {
+    let a = base();
+    let b = base();
+    let baseline = litze::CandidateId::for_snapshot(&a);
+    assert_eq!(baseline, litze::CandidateId::for_snapshot(&b));
+    let unchanged = compose(&a, &[a.fork("empty draft").change()]).unwrap();
+    assert_eq!(unchanged.materialize().tree_id(), a.tree_id());
+    assert_ne!(unchanged.id(), baseline);
+    assert_ne!(
+        litze::CandidateId::for_snapshot(&Snapshot::new([("a.txt", "different")])),
+        baseline
+    );
+    assert!(matches!(compose(&a, &[]), Err(ComposeError::Empty)));
+}

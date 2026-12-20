@@ -1137,6 +1137,13 @@ pub struct Candidate {
 }
 
 impl CandidateId {
+    /// Identifies a baseline verification with no selected changes or decisions.
+    /// This does not create a release or make an empty merge valid.
+    #[must_use]
+    pub fn for_snapshot(snapshot: &Snapshot) -> Self {
+        Self::derive(snapshot.tree_id(), &[], &[])
+    }
+
     fn derive(base: TreeId, revisions: &[RevisionId], decisions: &[DecisionId]) -> Self {
         let mut sorted = revisions.to_vec();
         sorted.sort_unstable();
