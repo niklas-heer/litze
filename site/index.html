@@ -1,52 +1,192 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Litze · Work in parallel. Test what lands together.</title>
-  <meta name="description" content="An experiment in version control for people and coding agents. Combine two edits and see why a clean merge can still miss a deadline.">
-  <meta property="og:image" content="https://litze.nheer.io/litze.png">
-  <meta name="theme-color" content="#faf6eb">
-  <link rel="icon" href="mark.svg">
-  <link rel="stylesheet" href="style.css">
-  <script defer src="demo.js"></script>
-</head>
-<body>
-  <header>
-    <a href="https://nheer.io/"><img src="mark.svg" width="32" height="32" alt="">N. Heer / Projects</a>
-    <nav aria-label="Project"><a href="#demo">Try it</a><a href="https://github.com/niklas-heer/litze">GitHub ↗</a></nav>
-  </header>
-  <main>
-    <h1><img src="litze.png" width="2172" height="724" alt="Litze" fetchpriority="high"></h1>
-    <section class="intro" aria-label="About">
-      <h2>Work in parallel.<br>Test what lands together.</h2>
-      <p>Litze is an experiment in version control for people and coding agents. Start with the same files, edit in private and test any combination before you accept it.</p>
-    </section>
-    <section id="demo" aria-labelledby="title">
-      <div class="legend"><span>01 / Interactive example</span><span>Deadline &nbsp; 6s</span></div>
-      <h2 id="title">Two edits pass alone. What happens together?</h2>
-      <p>A client can spend six seconds trying to reach a server. Switch either edit on or off to see how long it could wait.</p>
-      <div class="experiment">
-        <fieldset>
-          <legend class="sr">Select edits to combine</legend>
-          <label><input id="a" type="checkbox" checked><span><b>Allow a third attempt</b><small>Agent A · config/retry.toml</small></span></label>
-          <label><input id="b" type="checkbox" checked><span><b>Wait three seconds per attempt</b><small>Agent B · config/http.toml</small></span></label>
-        </fieldset>
-        <div class="result" role="status" aria-atomic="true">
-          <div class="math"><span id="formula">3 attempts × 3s</span><strong id="total">9s</strong></div>
-          <div class="track" aria-hidden="true"><div id="used"></div></div>
-          <div id="verdict">Fail. The files merge cleanly, but the client can wait 3s too long.</div>
-        </div>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Litze · Never think about version control again.</title>
+    <meta
+      name="description"
+      content="Try combinations of edits from people and coding agents without changing anyone’s working files. Find out why a shop ships one order twice."
+    />
+    <meta property="og:image" content="https://litze.nheer.io/litze.png" />
+    <meta name="theme-color" content="#fcf9ef" />
+    <link rel="icon" href="mark.svg" />
+    <link
+      rel="preload"
+      href="bricolage-grotesque.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="demo.js"></script>
+  </head>
+  <body>
+    <header class="wrap">
+      <a class="brand" href="./"
+        ><img src="mark.svg" width="44" height="44" alt="" />Litze</a
+      >
+      <nav aria-label="Project">
+        <a href="#demo">Demo</a>
+        <a href="#about">How it works</a>
+        <a class="repo" href="https://github.com/niklas-heer/litze"
+          >GitHub <span aria-hidden="true">↗</span></a
+        >
+      </nav>
+    </header>
+    <main>
+      <div class="mast">
+        <section class="hero wrap" aria-label="Introduction">
+          <div class="copy">
+            <p class="eyebrow">
+              <span class="swatch"></span>Rust prototype
+            </p>
+            <h1>
+              Never think about <br /><em>version control</em> <br />again.
+            </h1>
+            <p class="lede">
+              Try your edits with a coding agent’s latest fix. Litze lets you test
+              them together before you merge, while both of you keep working.
+            </p>
+            <div class="actions">
+              <a class="button" href="#demo"
+                >Try the demo <span aria-hidden="true">↓</span></a
+              >
+              <a
+                class="text-link"
+                href="https://github.com/niklas-heer/litze/blob/main/docs/vision.md"
+                >Read the design <span aria-hidden="true">↗</span></a
+              >
+            </div>
+          </div>
+          <img
+            class="braid"
+            src="braid.svg"
+            alt="Three separate strands of red, gold and blue thread weave together."
+            width="820"
+            height="490"
+            fetchpriority="high"
+          />
+        </section>
       </div>
-      <noscript>Turn on JavaScript to change the selection. Either edit alone takes at most six seconds.</noscript>
-      <p class="note">This browser example mirrors the Rust demo. Run <code>cargo run -- demo</code> in the <a href="https://github.com/niklas-heer/litze">checkout</a> to see a file conflict too.</p>
-    </section>
-    <section class="next">
-      <h2>Inside the prototype</h2>
-      <p>The Rust library keeps one snapshot in memory. Each workspace stores just its edits. If two edits disagree on a file, Litze reports both versions so you can decide what to keep.</p>
-      <p>There’s no disk history or server yet. <a href="https://github.com/niklas-heer/litze/blob/main/docs/scorecard.md">See what we tested ↗</a></p>
-    </section>
-  </main>
-  <footer><a href="https://nheer.com/">Niklas Heer</a><span>Rust &nbsp; / &nbsp; MIT</span></footer>
-</body>
+      <section id="demo" class="wrap" aria-labelledby="demo-title">
+        <p class="eyebrow"><span class="swatch"></span>Interactive example</p>
+        <h2 id="demo-title">Why did one order ship twice?</h2>
+        <p class="context">
+          You order one book. The warehouse packs it, but the reply gets lost.
+          Try each agent’s edit on its own, then combine them.
+        </p>
+        <div class="bench">
+          <div class="controls">
+            <fieldset>
+              <legend>Choose the edits to test</legend>
+              <label>
+                <input id="retry" type="checkbox" checked />
+                <span
+                  ><small>Delivery agent</small
+                  ><b>Retry after a lost reply</b></span
+                >
+              </label>
+              <label>
+                <input id="trace" type="checkbox" checked />
+                <span
+                  ><small>Logging agent</small
+                  ><b id="policy">Give each request a new ID</b></span
+                >
+              </label>
+            </fieldset>
+            <div class="actions">
+              <button type="button" id="fix" class="button">Try the fix</button>
+              <button type="button" id="reset" class="text-link">Reset</button>
+            </div>
+          </div>
+          <div class="packing" role="status" aria-atomic="true">
+            <div class="order">
+              <span>Order #42</span><span>1 book ordered</span>
+            </div>
+            <div class="parcels">
+              <div>
+                <img src="box.svg" width="240" height="232" alt="" /><span
+                  id="first"
+                  >Shipment 42-1</span
+                >
+              </div>
+              <div id="extra">
+                <img src="box.svg" width="240" height="232" alt="" /><span
+                  >Shipment 42-2</span
+                >
+              </div>
+            </div>
+            <div class="receipt">
+              <span id="quantity">2 boxes packed</span
+              ><span id="verdict">✕ Fail</span>
+            </div>
+          </div>
+        </div>
+        <p class="explanation" id="why" aria-live="polite">
+          The shop uses one ID for both logging and shipping. The retry gets a
+          new ID, so the warehouse thinks it’s a second order.
+        </p>
+        <noscript
+          >Enable JavaScript to change the selection, or run the warehouse
+          example in Rust.</noscript
+        >
+      </section>
+      <section id="about" aria-labelledby="about-title">
+        <div class="wrap details">
+          <div>
+            <p class="eyebrow"><span class="swatch"></span>How Litze works</p>
+            <h2 id="about-title">Keep both versions.<br />Try either one.</h2>
+          </div>
+          <div class="body">
+            <p>
+              Each agent starts with the same files and saves its own edits. You
+              pick the versions to combine. If two edits disagree on a file,
+              Litze shows you both.
+            </p>
+            <p>
+              The warehouse example has no file conflicts. A test catches the
+              extra shipment. You can try the logging agent’s fix against the
+              same delivery change while both agents keep working.
+            </p>
+            <p>
+              The browser mirrors the
+              <a
+                href="https://github.com/niklas-heer/litze/blob/main/examples/warehouse.rs"
+                >Rust example</a
+              >. Run it from the
+              <a href="https://github.com/niklas-heer/litze">checkout</a> with
+              Cargo.
+            </p>
+            <pre><code>cargo run --example warehouse</code></pre>
+            <p class="note">
+              Litze runs in memory. It doesn’t store history on disk or sync
+              with a server yet.
+              <a
+                href="https://github.com/niklas-heer/litze/blob/main/docs/scorecard.md"
+                >See what we tested ↗</a
+              >
+            </p>
+          </div>
+        </div>
+      </section>
+      <section class="wrap details name" aria-labelledby="name-title">
+        <h2 id="name-title">Why “Litze”?</h2>
+        <div class="body">
+          <p>
+            In German, a
+            <a href="https://www.duden.de/rechtschreibung/Litze"
+              ><i>Litze</i></a
+            >
+            (LIT-suh) is a flexible wire made of fine strands. Each change is a
+            strand. You decide which ones to bring together for a test.
+          </p>
+        </div>
+      </section>
+    </main>
+    <footer class="wrap">
+      <a href="https://nheer.com/">Niklas Heer ↗</a>
+      <a href="https://nheer.io/">More projects ↗</a>
+    </footer>
+  </body>
 </html>

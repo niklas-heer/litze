@@ -2,11 +2,13 @@
 
 # Litze
 
-**See which changes work together before you merge.**
+**Never think about version control again.**
 
-Litze is an experimental Rust library for version control. You and your coding
-agents can try different combinations of edits without changing anyone’s
-working files. The prototype runs in memory and needs no Git installation.
+Try your edits with a coding agent’s latest fix. Litze lets you test
+them together before you merge, while both of you keep working.
+
+Litze is an experimental Rust library. It runs in memory and needs no Git
+installation.
 
 ## Why did the warehouse ship the same order twice?
 

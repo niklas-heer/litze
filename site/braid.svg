@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 490" fill="none">
+  <defs>
+    <pattern id="grid" width="21" height="21" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#192435" opacity=".23"/>
+    </pattern>
+    <path id="red" d="M119 62 C270 62 287 355 445 355 S650 135 805 135 S980 355 1130 355"/>
+    <path id="gold" d="M58 245 C165 245 228 135 328 135 S536 355 687 355 S865 135 1010 135"/>
+    <path id="blue" d="M106 433 C360 433 354 135 560 135 S744 355 932 355"/>
+    <clipPath id="red-over-gold"><path d="M0 0H305V270H0Z M460 218H650V430H460Z"/></clipPath>
+    <g id="node">
+      <circle r="35" fill="#fcf9ef" stroke="currentColor" stroke-width="6"/>
+      <circle r="19" fill="currentColor"/>
+    </g>
+    <path id="plus" d="M-7 0H7M0-7V7" stroke="#242523" stroke-width="1.5"/>
+    <g id="band-red" stroke="#E74627">
+      <use href="#red" stroke-width="72"/>
+      <use href="#red" stroke-width="62" stroke="#fcf9ef"/>
+      <use href="#red" stroke-width="58"/>
+      <use href="#red" stroke-width="48" stroke="#fcf9ef"/>
+      <use href="#red" stroke-width="44"/>
+      <use href="#red" stroke-width="34" stroke="#fcf9ef"/>
+      <use href="#red" stroke-width="30"/>
+      <use href="#red" stroke-width="20" stroke="#fcf9ef"/>
+      <use href="#red" stroke-width="16"/>
+      <use href="#red" stroke-width="6" stroke="#fcf9ef"/>
+    </g>
+    <g id="band-gold" stroke="#F5B711">
+      <use href="#gold" stroke-width="72"/>
+      <use href="#gold" stroke-width="62" stroke="#fcf9ef"/>
+      <use href="#gold" stroke-width="58"/>
+      <use href="#gold" stroke-width="48" stroke="#fcf9ef"/>
+      <use href="#gold" stroke-width="44"/>
+      <use href="#gold" stroke-width="34" stroke="#fcf9ef"/>
+      <use href="#gold" stroke-width="30"/>
+      <use href="#gold" stroke-width="20" stroke="#fcf9ef"/>
+      <use href="#gold" stroke-width="16"/>
+      <use href="#gold" stroke-width="6" stroke="#fcf9ef"/>
+    </g>
+    <g id="band-blue" stroke="#164FDB">
+      <use href="#blue" stroke-width="72"/>
+      <use href="#blue" stroke-width="62" stroke="#fcf9ef"/>
+      <use href="#blue" stroke-width="58"/>
+      <use href="#blue" stroke-width="48" stroke="#fcf9ef"/>
+      <use href="#blue" stroke-width="44"/>
+      <use href="#blue" stroke-width="34" stroke="#fcf9ef"/>
+      <use href="#blue" stroke-width="30"/>
+      <use href="#blue" stroke-width="20" stroke="#fcf9ef"/>
+      <use href="#blue" stroke-width="16"/>
+      <use href="#blue" stroke-width="6" stroke="#fcf9ef"/>
+    </g>
+  </defs>
+  <path fill="url(#grid)" d="M0 0H820V490H0Z"/>
+  <use href="#plus" x="23" y="23"/><use href="#plus" x="23" y="464"/>
+  <use href="#plus" x="653" y="23"/><use href="#plus" x="653" y="464"/>
+  <use href="#band-red"/>
+  <use href="#band-blue"/>
+  <use href="#band-gold"/>
+  <use href="#band-red" clip-path="url(#red-over-gold)"/>
+  <use href="#node" x="119" y="62" color="#E74627"/>
+  <use href="#node" x="58" y="245" color="#F5B711"/>
+  <use href="#node" x="106" y="433" color="#164FDB"/>
+</svg>
