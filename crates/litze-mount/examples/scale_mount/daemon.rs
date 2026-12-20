@@ -58,13 +58,18 @@ pub fn output(program: &Path, args: &[&OsStr], deadline: Duration) -> Result<Str
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()?;
+    // Pin prints one short line. Enforce that bound while the child runs.
+    let pipe = child.stdout.take().ok_or("no standard output")?;
+    let reader = std::thread::spawn(move || {
+        let mut out = String::new();
+        pipe.take(257).read_to_string(&mut out)?;
+        Ok::<_, io::Error>(out)
+    });
     let status = wait(&mut child, deadline, "litze-mount")?;
-    let mut out = String::new();
-    child
-        .stdout
-        .take()
-        .ok_or("no standard output")?
-        .read_to_string(&mut out)?;
+    let out = reader.join().map_err(|_| "pin output reader failed")??;
+    if out.len() > 256 {
+        return Err("pin output too long".into());
+    }
     if status.success() {
         Ok(out)
     } else {
@@ -114,9 +119,8 @@ impl Mount {
         origin: &OsStr,
         dir: &Path,
     ) -> Result<(Self, Duration)> {
-        if mounted(dir) {
-            return Err("mountpoint is already in use".into());
-        }
+        idle(dir)?;
+        let device = std::fs::metadata(dir)?.dev();
         let start = Instant::now();
         let child = Command::new(cli)
             .arg("mount")
@@ -135,13 +139,14 @@ impl Mount {
             child: Some(child),
         };
         loop {
-            if mounted(dir) {
-                return Ok((mount, start.elapsed()));
-            }
+            let ready = std::fs::metadata(dir)?.dev() != device;
             let child = mount.child.as_mut().ok_or("mount daemon missing")?;
             if let Some(status) = child.try_wait()? {
                 mount.child = None;
                 return Err(format!("mount daemon exited early: {status}").into());
+            }
+            if ready {
+                return Ok((mount, start.elapsed()));
             }
             if start.elapsed() >= MOUNT_DEADLINE {
                 return Err(format!("mount not ready in {MOUNT_DEADLINE:?}").into());

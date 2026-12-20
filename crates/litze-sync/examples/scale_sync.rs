@@ -34,7 +34,7 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use litze::{Change, Snapshot};
 use litze_store::{Disk, RecordKey, Store};
@@ -134,6 +134,12 @@ fn ssh(alias: &str) -> Command {
         "-o",
         "BatchMode=yes",
         "-o",
+        "ConnectTimeout=30",
+        "-o",
+        "ServerAliveInterval=30",
+        "-o",
+        "ServerAliveCountMax=4",
+        "-o",
         "StrictHostKeyChecking=yes",
         "-o",
         "RequestTTY=no",
@@ -159,6 +165,7 @@ fn ssh(alias: &str) -> Command {
 
 /// Starts the peer, runs the client and requires a clean peer exit.
 fn exchange(peer: &mut Command, transport: &str, scratch: &Path) -> Result<()> {
+    let start = Instant::now();
     let mut child = peer
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -167,10 +174,23 @@ fn exchange(peer: &mut Command, transport: &str, scratch: &Path) -> Result<()> {
     // Both pipe ends close before the wait, so a failed client never
     // leaves the peer blocked. The peer then cleans up and exits.
     let result = match (child.stdout.take(), child.stdin.take()) {
-        (Some(reader), Some(writer)) => client(&mut Duplex(reader, writer), scratch, large::FILES),
+        (Some(reader), Some(writer)) => {
+            client(&mut Duplex(reader, writer), scratch, large::FILES, start)
+        }
         _ => Err("peer pipes are missing".into()),
     };
-    let exit = child.wait()?;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let exit = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("peer did not exit after session ended".into());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
     let report = result?;
     if !exit.success() {
         return Err(format!("peer exited with {exit}").into());
@@ -198,7 +218,7 @@ impl<R, W: Write> Write for Duplex<R, W> {
 }
 
 /// A fresh private store directory, removed on drop.
-struct Private(PathBuf);
+struct Private(PathBuf, bool);
 
 impl Private {
     fn new(scratch: &Path, role: &str) -> Result<Self> {
@@ -214,7 +234,13 @@ impl Private {
             .mode(0o700)
             .create(&dir)
             .map_err(|e| format!("create a private {role} directory: {e}"))?;
-        Ok(Self(dir))
+        Ok(Self(dir, false))
+    }
+
+    fn remove(mut self) -> io::Result<()> {
+        fs::remove_dir_all(&self.0)?;
+        self.1 = true;
+        Ok(())
     }
 
     fn open(&self) -> Result<Store<Disk>> {
@@ -224,6 +250,9 @@ impl Private {
 
 impl Drop for Private {
     fn drop(&mut self) {
+        if self.1 {
+            return;
+        }
         if let Err(err) = fs::remove_dir_all(&self.0) {
             eprintln!("scale_sync: could not remove a private directory ({err})");
         }
@@ -359,6 +388,7 @@ struct Phase {
 }
 
 struct Report {
+    startup_ns: u64,
     tree_id: String,
     files: usize,
     records: usize,
@@ -370,6 +400,7 @@ impl Report {
         json!({
             "workload": WORKLOAD,
             "transport": transport,
+            "startup_ns": self.startup_ns,
             "tree_id": self.tree_id,
             "files": self.files,
             "records_per_side": self.records,
@@ -386,20 +417,26 @@ impl Report {
 }
 
 /// The client side of one session over `stream`.
-fn client<S: Read + Write>(stream: &mut S, scratch: &Path, files: usize) -> Result<Report> {
+fn client<S: Read + Write>(
+    stream: &mut S,
+    scratch: &Path,
+    files: usize,
+    start: Instant,
+) -> Result<Report> {
     if !(MIN_FILES..=large::FILES).contains(&files) {
         return Err(format!("the fixture needs {MIN_FILES} to {} files", large::FILES).into());
     }
+    let hello = recv(stream, "hello")?;
+    if text(&hello, "workload")? != WORKLOAD || number(&hello, "version")? != CONTROL_VERSION {
+        return Err(format!("peer is not a matching scale_sync: {hello}").into());
+    }
+    let startup_ns = u64::try_from(start.elapsed().as_nanos())?;
     let private = Private::new(scratch, "client")?;
     let base = large::snapshot(files);
     let tree = private.open()?.put_snapshot(&base)?;
     let changes = drafts(&base);
     let [mine, theirs] = &changes;
 
-    let hello = recv(stream, "hello")?;
-    if text(&hello, "workload")? != WORKLOAD || number(&hello, "version")? != CONTROL_VERSION {
-        return Err(format!("peer is not a matching scale_sync: {hello}").into());
-    }
     send(
         stream,
         &json!({ "msg": "plan", "files": files, "tree_id": tree.to_string() }),
@@ -475,7 +512,9 @@ fn client<S: Read + Write>(stream: &mut S, scratch: &Path, files: usize) -> Resu
         phases.push(Phase { name, ns, stats });
     }
     send(stream, &json!({ "msg": "done" }))?;
+    private.remove()?;
     Ok(Report {
+        startup_ns,
         tree_id: tree.to_string(),
         files,
         records: inventory.len(),
@@ -556,7 +595,7 @@ fn serve_session<S: Read + Write>(stream: &mut S, scratch: &Path) -> Result<()> 
     if stream.read(&mut rest)? != 0 {
         return Err("the client sent bytes after the session".into());
     }
-    drop(private);
+    private.remove()?;
     Ok(())
 }
 
@@ -564,7 +603,6 @@ fn serve_session<S: Read + Write>(stream: &mut S, scratch: &Path) -> Result<()> 
 mod tests {
     use super::*;
     use std::os::unix::net::UnixStream;
-    use std::time::Duration;
 
     /// A fresh test directory that must be empty again at the end.
     struct Scratch(PathBuf);
@@ -618,7 +656,8 @@ mod tests {
 
     #[test]
     fn small_session_moves_the_expected_records_and_cleans_up() -> Result<()> {
-        let (report, peer) = with_peer("ok", serve_session, |s, d| client(s, d, 12))?;
+        let (report, peer) =
+            with_peer("ok", serve_session, |s, d| client(s, d, 12, Instant::now()))?;
         peer?;
         let report = report?;
         assert_eq!(report.tree_id, large::snapshot(12).tree_id().to_string());
@@ -650,7 +689,9 @@ mod tests {
 
     #[test]
     fn client_rejects_too_small_fixtures_before_the_session() -> Result<()> {
-        let (local, peer) = with_peer("small", serve_session, |s, d| client(s, d, 2))?;
+        let (local, peer) = with_peer("small", serve_session, |s, d| {
+            client(s, d, 2, Instant::now())
+        })?;
         assert!(local.is_err());
         assert!(peer.is_err(), "the peer must fail when the client leaves");
         Ok(())
@@ -681,7 +722,11 @@ mod tests {
             json!({ "msg": "hello", "workload": WORKLOAD, "version": 99 }),
             json!({ "msg": "ready" }),
         ] {
-            let (local, peer) = with_peer("hello", |s, _| send(s, &hello), |s, d| client(s, d, 5))?;
+            let (local, peer) = with_peer(
+                "hello",
+                |s, _| send(s, &hello),
+                |s, d| client(s, d, 5, Instant::now()),
+            )?;
             peer?;
             assert!(local.is_err());
         }
@@ -751,6 +796,12 @@ mod tests {
         );
         for option in [
             "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=30",
+            "-o",
+            "ServerAliveInterval=30",
+            "-o",
+            "ServerAliveCountMax=4",
             "StrictHostKeyChecking=yes",
             "ControlPath=none",
         ] {

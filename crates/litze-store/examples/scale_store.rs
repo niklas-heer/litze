@@ -220,7 +220,9 @@ fn revise(
     {
         return Err("release does not record the checked candidate".into());
     }
-    let (stored, files) = store.restore(release.candidate)?;
+    // Check the durable records through a separate handle, outside the timer.
+    let reopened = Store::new(Disk::open(store.backend_mut().path())?);
+    let (stored, files) = reopened.restore(release.candidate)?;
     if stored != release
         || files.tree_id() != release.tree
         || files.len() != fx.files
@@ -288,6 +290,10 @@ fn run(fx: Fixture, parent: &Path) -> Result<Report> {
     let disk = inventory(&path)?;
     if disk.trees != 1 || disk.revisions != fx.revisions || disk.releases != fx.revisions {
         return Err("store holds unexpected records".into());
+    }
+    drop(directory);
+    if path.try_exists()? {
+        return Err("temporary store was not removed".into());
     }
     Ok(Report {
         tree,
