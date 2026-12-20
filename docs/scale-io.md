@@ -21,9 +21,9 @@ with stricter mount readiness checks and a separate peer startup timer.
 
 Each range spans three runs. For operations with one sample per run,
 we show the range of those times. For repeated operations, we compute
-each statistic within a run first. The median is the third of five
-or the 15th of 30 sorted samples. We show p95 only for 30 samples,
-where it is the 29th value.
+each statistic within a run first. We use nearest-rank percentiles.
+In sorted order, p50 is the third of five samples or the 15th of 30.
+We show p95 only for 30 samples, where it is the 29th value.
 
 The Linux laptop had an AMD Ryzen 7 PRO 7840U with eight cores,
 30 GiB of RAM and Btrfs. It ran Linux 7.3.6-17-omarchy, `fusermount3` 3.18.3
@@ -32,7 +32,8 @@ and OpenSSH 10.6p2. Rust and Cargo were both 1.100.1.
 The SSH client was an Apple M4 MacBook Air with 10 cores, 24 GiB of
 RAM and APFS. It ran macOS 27.0 on Arm with OpenSSH 10.3p1 and the
 same Rust and Cargo versions as the Linux peer. Both machines ran
-the same release example. We disabled SSH compression.
+the same release example. The Mac’s SSH client had compression off.
+`scale_sync` leaves that setting to the client.
 
 A direct LAN connection timed out before authentication and produced
 no measurement. The SSH runs used the laptops’ existing private mesh.
@@ -43,7 +44,7 @@ the cost of the network.
 
 ### Storage and recovery
 
-| Operation | Samples per run | Single time or median (ms) | Maximum (ms) |
+| Operation | Samples per run | Single time or p50 (ms) | Maximum (ms) |
 | --- | ---: | ---: | ---: |
 | Save snapshot | 1 | 319.504–385.739 |  |
 | Save one revision | 5 | 404.035–516.625 | 429.957–646.044 |
@@ -61,7 +62,7 @@ but reconstructs the tree for each release.
 
 ### Linux mounts
 
-| Operation | Samples per run | Single time or median (ms) | p95 (ms) | Maximum (ms) |
+| Operation | Samples per run | Single time or p50 (ms) | p95 (ms) | Maximum (ms) |
 | --- | ---: | ---: | ---: | ---: |
 | Build the snapshot in memory | 1 | 414.586–420.899 |  |  |
 | Publish the origin | 1 | 1,712.874–2,671.788 |  |  |
@@ -131,8 +132,8 @@ Run each release binary three times in a fresh process. Keep the OS
 page cache warm and leave scheduling to the OS. Use new directories
 for every run. Include the first operation and keep every sample.
 A failure to validate the results invalidates the run. Report all
-three runs, with the median and maximum for short series. For series
-of 30 samples also report the 29th observation in sorted order as p95.
+three runs, with nearest-rank p50 and the maximum for each series.
+For 30 samples, report the 15th sorted value as p50 and the 29th as p95.
 
 - [Storage](../crates/litze-store/examples/scale_store.rs) saves the
   snapshot once. Five independent revisions each replace one file.
@@ -189,6 +190,10 @@ example on the noninteractive PATH. The remote command is always
 `scale_sync serve`. The process needs a writable working directory
 for temporary files. Use an account that can run the benchmark with
 batch authentication.
+
+On the client, set `Compression no` for the benchmark alias to match
+these runs. Check that `ssh -G reviewer` reports `compression no`,
+substituting your alias for `reviewer`.
 
 ```sh
 # On the peer
