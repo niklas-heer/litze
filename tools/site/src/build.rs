@@ -25,15 +25,16 @@ const JS: &str = include_str!("../assets/docs.js");
 const GROUPS: &[(&str, &str, &str, &[&str])] = &[
     (
         "Start here",
-        "Why Litze exists, how to install it and how agents drive it.",
+        "Try a project with three agents, then explore how Litze works.",
         "red",
-        &["vision", "release", "cli"],
+        &["agents", "vision", "release"],
     ),
     (
         "Guides",
         "Save revisions, sync with peers, mount workspaces and verify combined edits.",
         "blue",
         &[
+            "cli",
             "storage",
             "sync",
             "mount",
@@ -59,7 +60,7 @@ const GROUPS: &[(&str, &str, &str, &[&str])] = &[
 /// Short sidebar labels for guides whose titles are long.
 const LABELS: &[(&str, &str)] = &[
     ("vision", "Vision"),
-    ("cli", "Agent command line"),
+    ("cli", "JSON command line"),
     ("scorecard", "Prototype scorecard"),
     ("distributed-scorecard", "Distributed scorecard"),
     ("scale", "Scale on one machine"),
@@ -93,7 +94,6 @@ const ASSETS: &[&str] = &[
     "index.html",
     "style.css",
     "demo.js",
-    "demo-data.js",
     "braid.svg",
     "bricolage-grotesque-LICENSE.txt",
     "bricolage-grotesque.woff2",

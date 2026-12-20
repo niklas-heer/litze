@@ -32,18 +32,14 @@ run = [
 description = "Render the homepage, guides, search index and data into scratch/site"
 run = "cargo run --locked --quiet --manifest-path tools/site/Cargo.toml"
 
-[tasks.site-demo]
-description = "Refresh the eight demo outcomes from the CLI"
-env = { LITZE_UPDATE_SITE_DEMO = "1" }
-run = "cargo test --locked -p litze --test agent_cli website_replays_the_cli -- --exact"
-
 [tasks.site-check]
 description = "Validate the demo, Markdown links, rendered pages and search index"
 run = [
   "cargo fmt --manifest-path tools/site/Cargo.toml -- --check",
   "cargo clippy --locked --manifest-path tools/site/Cargo.toml --all-targets -- -D warnings",
   "cargo test --locked --manifest-path tools/site/Cargo.toml",
-  "cargo test --locked -p litze --test agent_cli website_replays_the_cli -- --exact",
+  "cargo build --locked --bin litze",
+  "cargo run --locked --quiet --example agents",
   "mise run site-build",
 ]
 

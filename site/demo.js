@@ -1,153 +1,251 @@
-// Replays checked-in Litze CLI output (demo-data.js). Nothing here runs Litze.
+// Browser simulation of a Litze agent session. Nothing here runs Litze or reads files.
 (function () {
   "use strict";
-  const data = window.LITZE_DEMO;
-  if (!data) return;
 
   const $ = (id) => document.getElementById(id);
-  const names = data.changes.map((c) => c.name);
-  const short = { "agent-a": "a", "agent-b": "b", "agent-docs": "docs" };
-  const keyOf = (list) => names.filter((n) => list.includes(n)).join("+");
-  const minimal = data.diagnose.minimal_failing.map(keyOf);
-  const largest = data.diagnose.largest_passing.map(keyOf);
-  const records = new Map(data.diagnose.records.map((r) => [keyOf(r.changes), r]));
-  const selected = new Set(names);
-  const toggles = Array.from(document.querySelectorAll("[data-change]"));
+  const SESSION = "../search";
+  const REVIEW = "first";
+  const ICON = { repo: "../design-system", source: "icons/search.svg", dest: "assets/search.svg" };
+  const AGENTS = [
+    {
+      name: "api",
+      file: "src/search.rs",
+      cls: "c-api",
+      start: 2,
+      drafts: ["Adds search(query) over file names", "Matches results regardless of case", "Lists prefix matches first"],
+    },
+    {
+      name: "ui",
+      file: "src/panel.rs",
+      cls: "c-ui",
+      start: 1,
+      drafts: ["Adds the results panel", "Highlights the matched text", "Shows an empty state"],
+    },
+    {
+      name: "shortcuts",
+      file: "src/keys.rs",
+      cls: "c-keys",
+      start: 1,
+      drafts: ["Adds a Ctrl+K hint", "Closes the panel on Esc", "Moves through hits with arrow keys"],
+    },
+  ];
+  const INITIAL = ["api", "ui"];
+  const START_MESSAGE = "Choose agents or borrow an icon to update the command.";
 
-  // The deadline check reads `key = <integer>` lines; mirror that to draw the meter.
-  function tree(list) {
-    const files = Object.assign({}, data.base);
-    data.changes.forEach((c) => {
-      if (list.includes(c.name)) files[c.path] = c.content;
-    });
-    return files;
-  }
-  function read(text, key) {
-    const m = new RegExp("^" + key + "\\s*=\\s*(\\d+)", "m").exec(text || "");
-    return m ? Number(m[1]) : 0;
+  let state;
+  function fresh() {
+    const draft = {};
+    AGENTS.forEach((a) => (draft[a.name] = a.start));
+    return { picked: new Set(INITIAL), draft: draft, borrow: false, frozen: null, message: START_MESSAGE };
   }
 
-  const code = (s) => "<code>" + s + "</code>";
   const esc = (s) =>
     String(s).replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]);
+  const code = (s) => "<code>" + esc(s) + "</code>";
+  const byName = (name) => AGENTS.find((a) => a.name === name);
+  function join(list) {
+    if (list.length < 2) return list.join("");
+    return list.slice(0, -1).join(", ") + " and " + list[list.length - 1];
+  }
+
+  // The review that is frozen, or the one litze try would freeze right now.
+  function selection() {
+    if (state.frozen) return state.frozen;
+    return {
+      agents: AGENTS.filter((a) => state.picked.has(a.name)).map((a) => ({ name: a.name, draft: state.draft[a.name] })),
+      borrow: state.borrow,
+    };
+  }
+  const frozenDraft = (name) => {
+    const hit = state.frozen && state.frozen.agents.find((x) => x.name === name);
+    return hit ? hit.draft : 0;
+  };
+
+  function tryCommand(sel, wrap) {
+    const names = sel.agents.map((x) => x.name);
+    let cmd = "litze try " + SESSION + " " + REVIEW + (names.length ? " " + names.join(" ") : " <agent>");
+    if (sel.borrow) cmd += (wrap ? " \\\n  " : " ") + "--from " + ICON.repo + " " + ICON.source + " " + ICON.dest;
+    return cmd;
+  }
+  function selectionText(sel) {
+    const parts = sel.agents.map((x) => x.name + " draft " + x.draft);
+    if (sel.borrow) parts.push(ICON.dest + " from " + ICON.repo);
+    return join(parts);
+  }
+  function reviewedFiles(sel) {
+    const files = sel.agents.map((x) => byName(x.name).file);
+    if (sel.borrow) files.push(ICON.dest);
+    return files;
+  }
 
   function render() {
-    const list = names.filter((n) => selected.has(n));
-    const key = list.join("+");
-    const files = tree(list);
-    const attempts = read(files["config/retry.toml"], "attempts");
-    const timeout = read(files["config/http.toml"], "timeout_secs");
-    const total = attempts * timeout;
-    const record = records.get(key);
-    const run = data.verify[key];
-    const pass = (run ? run.status : record.status) === "pass";
+    const sel = selection();
+    const frozen = Boolean(state.frozen);
 
-    toggles.forEach((b) => b.setAttribute("aria-pressed", String(selected.has(b.dataset.change))));
-    $("sel-label").textContent = list.length ? list.join(" + ") : "base only";
+    document.querySelectorAll("[data-agent]").forEach((li) => {
+      const a = byName(li.dataset.agent);
+      const n = state.draft[a.name];
+      const kept = frozenDraft(a.name);
+      const pick = li.querySelector(".pick");
+      pick.setAttribute("aria-pressed", String(frozen ? kept > 0 : state.picked.has(a.name)));
+      pick.disabled = frozen;
+      li.classList.toggle("is-picked", frozen ? kept > 0 : state.picked.has(a.name));
+      li.querySelectorAll(".pips i").forEach((pip, i) => {
+        pip.className = (i < n ? "on" : "") + (i + 1 === kept ? " kept" : "");
+      });
+      let text = "Draft " + n + " of " + a.drafts.length + " · " + a.drafts[n - 1];
+      if (kept && n > kept) text += " · first holds draft " + kept;
+      li.querySelector(".draft-text").textContent = text;
+      const next = li.querySelector(".advance");
+      const last = n >= a.drafts.length;
+      next.disabled = last;
+      next.textContent = last ? "Latest draft" : "Next draft";
+      next.setAttribute("aria-label", last ? a.name + " is on its latest draft" : "Move " + a.name + " to draft " + (n + 1));
+    });
 
-    const compact = $("compact-result");
-    compact.className = "hint " + (pass ? "pass" : "fail");
-    compact.textContent = (pass ? "Pass" : "Fail") + " · " + total + " s / 6 s";
+    const borrow = $("borrow");
+    borrow.setAttribute("aria-pressed", String(sel.borrow));
+    borrow.disabled = frozen;
 
-    const verdict = $("verdict");
-    verdict.className = "verdict " + (pass ? "pass" : "fail");
-    verdict.querySelector(".mark").textContent = pass ? "✓" : "✕";
-    $("verdict-text").textContent =
-      pass ? "Passes the deadline" : "Fails the deadline";
+    const freeze = $("freeze");
+    freeze.disabled = frozen || sel.agents.length === 0;
+    freeze.textContent = frozen ? "Saved review “first”" : "Save review “first”";
 
-    $("meter-fill").style.setProperty("--v", String(total));
-    $("sum").innerHTML =
-      "<b>" + attempts + "</b> attempts × <b>" + timeout + "</b> s = <b>" + total + " s</b> worst case" +
-      (pass ? "" : ", " + (total - 6) + " s over");
+    $("lock-note").textContent = frozen
+      ? "The review stays on the versions you picked. Give the next review a new name."
+      : sel.agents.length === 0
+        ? "Pick at least one agent to make a review."
+        : "Pause writes in the selected directories during capture.";
 
-    const paths = run ? run.paths : [];
-    $("files").innerHTML = paths.length
-      ? "Edits " + paths.map((p) => code(esc(p))).join(", ") + ". No conflicts."
-      : "No edits. This is the base everyone started from.";
+    const badge = $("state");
+    badge.textContent = frozen ? "frozen" : "not frozen";
+    badge.classList.toggle("is-frozen", frozen);
 
-    const label = document.querySelector(".cli-label");
-    if (run) {
-      label.textContent = "litze verify --json · " + (run.accepted ? "accepted" : "rejected");
-      $("cli-out").innerHTML = code(
-        esc(
-          '"status": "' + run.status + '",\n' +
-            '"checks": [{ "name": "deadline", "status": "' + run.status + '",\n' +
-            '  "detail": ' + JSON.stringify(run.detail) + " }]"
-        )
-      );
-    } else {
-      // The CLI rejects an empty selection, so the base result comes from diagnose.
-      label.textContent = "litze diagnose --budget 8 --json · records";
-      $("cli-out").innerHTML = code(
-        esc('{ "changes": [], "status": "' + record.status + '", "reason": ' +
-          JSON.stringify(record.reason) + " }")
+    $("cmd-label").textContent = frozen ? "Frozen with" : "Preview · run from your project’s Git root";
+    $("try-cmd").innerHTML = code(tryCommand(sel, true));
+
+    $("in-title").textContent = frozen ? "In first" : "Would enter first";
+    const inRows = sel.agents.map((x) => {
+      const a = byName(x.name);
+      return '<li class="' + a.cls + '">' + code(a.file) + "<span>" + esc(a.name + ", draft " + x.draft) + "</span></li>";
+    });
+    if (sel.borrow) {
+      inRows.push(
+        '<li class="c-borrow">' + code(ICON.dest) + "<span>" + esc(ICON.source + " at HEAD of " + ICON.repo) + "</span></li>"
       );
     }
+    $("in-list").innerHTML = inRows.length ? inRows.join("") : '<li class="empty"><span>No agent picked yet.</span></li>';
 
-    document.querySelectorAll(".cell").forEach((c) => c.setAttribute("aria-pressed", String(c.dataset.key === key)));
-  }
+    const outRows = [];
+    AGENTS.forEach((a) => {
+      const n = state.draft[a.name];
+      const kept = frozen ? frozenDraft(a.name) : state.picked.has(a.name) ? n : 0;
+      if (!kept) {
+        outRows.push('<li class="' + a.cls + '">' + code(a.file) + "<span>" + esc(a.name + ", draft " + n + ", not picked") + "</span></li>");
+      } else if (n > kept) {
+        outRows.push(
+          '<li class="' + a.cls + '">' + code(a.file) + "<span>" + esc(a.name + ", draft " + n + " in " + SESSION + "/" + a.name) + "</span></li>"
+        );
+      }
+    });
+    $("out-list").innerHTML = outRows.length
+      ? outRows.join("")
+      : '<li class="empty"><span>Nothing. Every agent’s current draft is picked.</span></li>';
 
-  function buildLattice() {
-    const host = $("lattice");
-    host.textContent = "";
-    for (let size = 0; size <= names.length; size++) {
-      const row = document.createElement("div");
-      row.className = "rank";
-      data.diagnose.records
-        .filter((r) => r.changes.length === size)
-        .forEach((r) => {
-          const key = keyOf(r.changes);
-          const b = document.createElement("button");
-          b.type = "button";
-          b.className = "cell " + r.status;
-          b.dataset.key = key;
-          const tags = [];
-          if (minimal.includes(key)) tags.push(["bad", "offending pair"]);
-          if (largest.includes(key)) tags.push(["good", "largest passing"]);
-          const chips = r.changes.length
-            ? r.changes.map((n) => '<span class="chip k-' + short[n] + '">' + short[n] + "</span>").join("")
-            : '<span class="chip k-base">base</span>';
-          b.innerHTML =
-            '<span class="chips">' + chips + "</span>" +
-            '<span class="cell-status"><span aria-hidden="true">' + (r.status === "pass" ? "✓" : "✕") + "</span> " + r.status + "</span>" +
-            '<span class="cell-order">tried #' + (r.order + 1) + "</span>" +
-            tags.map((t) => '<span class="tag t-' + t[0] + '">' + t[1] + "</span>").join("");
-          b.setAttribute(
-            "aria-label",
-            (r.changes.length ? r.changes.join(" + ") : "base only") + ": " + r.status +
-              (r.reason ? ", " + r.reason.replace(/^deadline: /, "") : "") +
-              (tags.length ? ", " + tags.map((t) => t[1]).join(", ") : "") +
-              ". Tried " + (r.order + 1) + " of " + data.diagnose.evaluated + "."
-          );
-          b.addEventListener("click", () => {
-            selected.clear();
-            r.changes.forEach((n) => selected.add(n));
-            render();
-          });
-          row.appendChild(b);
-        });
-      host.appendChild(row);
+    $("after").hidden = !frozen;
+    if (frozen) {
+      $("apply-text").textContent =
+        "Applies the saved changes to " + join(reviewedFiles(sel)) +
+        ". Keep the original commit and affected files unchanged until you apply. You decide what to stage.";
     }
-    const d = data.diagnose;
-    $("search-note").textContent =
-      d.evaluated + " of " + d.budget + " selections tested · " + d.checks_run + " checks run · " +
-      (d.complete ? "search complete" : "search incomplete") + " · " + d.untested + " untested · litze " + data.litze;
+
+    $("explain").textContent = state.message;
+
+    const lines = [
+      "litze start " + SESSION + " " + AGENTS.map((a) => a.name).join(" "),
+      "# Let agents edit their directories. Pause selected writers.",
+      "litze status " + SESSION,
+      tryCommand(sel, true),
+      "litze diff " + SESSION + " " + REVIEW,
+      "# Run the app in " + SESSION + "/reviews/" + REVIEW + " before applying.",
+      "# litze apply " + SESSION + " " + REVIEW,
+    ];
+    $("copy").disabled = !sel.agents.length;
+    $("commands").innerHTML = code(sel.agents.length ? lines.join("\n") : "Pick at least one agent to see the commands.");
   }
 
-  toggles.forEach((b) =>
-    b.addEventListener("click", () => {
-      const n = b.dataset.change;
-      if (selected.has(n)) selected.delete(n);
-      else selected.add(n);
+  function previewMessage() {
+    const sel = selection();
+    return sel.agents.length
+      ? "first would take " + selectionText(sel) + "."
+      : "No agent picked. litze try needs at least one.";
+  }
+
+  document.querySelectorAll("[data-agent]").forEach((li) => {
+    const name = li.dataset.agent;
+    li.querySelector(".pick").addEventListener("click", () => {
+      if (state.frozen) return;
+      if (state.picked.has(name)) state.picked.delete(name);
+      else state.picked.add(name);
+      state.message = previewMessage();
       render();
-    })
-  );
+    });
+    li.querySelector(".advance").addEventListener("click", () => {
+      const a = byName(name);
+      if (state.draft[name] >= a.drafts.length) return;
+      state.draft[name] += 1;
+      const n = state.draft[name];
+      const kept = frozenDraft(name);
+      if (kept) {
+        state.message =
+          name + " moved to draft " + n + " in " + SESSION + "/" + name + ". first still holds draft " + kept +
+          ". Run litze status ../search to see which agents have changed since that review. " +
+          "Use a new review name to try draft " + n + ".";
+      } else if (state.frozen) {
+        state.message = name + " moved to draft " + n + ". It is not in first, so the review does not change.";
+      } else if (state.picked.has(name)) {
+        state.message = name + " moved to draft " + n + ". Nothing is frozen yet, so first would take draft " + n + ".";
+      } else {
+        state.message = name + " moved to draft " + n + ". It is not picked, so it stays private.";
+      }
+      render();
+    });
+  });
+
+  $("borrow").addEventListener("click", () => {
+    if (state.frozen) return;
+    state.borrow = !state.borrow;
+    state.message = state.borrow
+      ? "first would also get " + ICON.dest + ", copied from " + ICON.source + " at HEAD of " + ICON.repo +
+        ". Litze saves that commit and path, so the review no longer needs the other repository."
+      : previewMessage();
+    render();
+  });
+
+  $("freeze").addEventListener("click", () => {
+    const sel = selection();
+    if (state.frozen || sel.agents.length === 0) return;
+    state.frozen = { agents: sel.agents.map((x) => ({ name: x.name, draft: x.draft })), borrow: sel.borrow };
+    const left = AGENTS.filter((a) => !state.picked.has(a.name)).map((a) => a.name);
+    state.message =
+      "Froze first with " + selectionText(sel) + ". Litze copied those files once, so agents only pause for that moment." +
+      (left.length ? " " + join(left) + " never stopped, and that work stays in " + SESSION + "." : "") +
+      " Try Next draft on an agent to see what the review keeps.";
+    render();
+    $("explain").focus({ preventScroll: true });
+  });
+
+  $("reset").addEventListener("click", () => {
+    state = fresh();
+    state.message = "Back to the start. api and ui are picked and nothing is frozen.";
+    render();
+  });
 
   const copy = $("copy");
   copy.hidden = false;
-  let reset;
+  let restore;
   copy.addEventListener("click", async () => {
-    clearTimeout(reset);
+    clearTimeout(restore);
     $("copy-status").textContent = "";
     let copied = false;
     try {
@@ -159,16 +257,19 @@
       const selection = window.getSelection();
       selection.removeAllRanges();
       selection.addRange(range);
-      try { copied = document.execCommand("copy"); } catch {}
+      try {
+        copied = document.execCommand("copy");
+      } catch {}
     }
     copy.textContent = copied ? "Copied" : "Copy selection";
     $("copy-status").textContent = copy.textContent;
-    reset = setTimeout(() => {
+    restore = setTimeout(() => {
       copy.textContent = "Copy";
       $("copy-status").textContent = "";
     }, 1800);
   });
 
-  buildLattice();
+  $("explain").tabIndex = -1;
+  state = fresh();
   render();
 })();

@@ -259,8 +259,8 @@ impl Site<'_> {
             r##"    <main id="main" class="index">
       <section class="index-hero">
         <p class="eyebrow"><span class="swatch" style="--swatch:var(--red)"></span>Documentation</p>
-        <h1>Test changes <em>before merging</em>.</h1>
-        <p class="lede">Start with two Git branches. Find the edits that fail together, then try a fix while both authors keep working.</p>
+        <h1>Work with <em>coding agents</em>.</h1>
+        <p class="lede">Give each agent a directory. Try the search API and panel together, borrow an icon from another project and keep the version you reviewed.</p>
 "##,
         );
         s.push_str(&search_form(

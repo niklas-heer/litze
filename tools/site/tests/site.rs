@@ -35,7 +35,6 @@ fn fixture() -> PathBuf {
         "preview.png",
         "style.css",
         "demo.js",
-        "demo-data.js",
         "braid.svg",
         "bricolage-grotesque-LICENSE.txt",
     ] {

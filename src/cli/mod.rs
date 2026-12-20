@@ -1,4 +1,4 @@
-//! Command-line interface: the text demo and the versioned JSON commands.
+//! Local agent workspaces, the text demo and versioned JSON commands.
 
 mod checks;
 mod demo;

@@ -198,6 +198,8 @@ fn run() -> Result<(), String> {
     println!("  api        src/search.rs  prefix matches first");
     println!();
 
+    say("Check which agents moved on since first:");
+    demo.litze(&app, &["status", "../search"])?;
     say("Bring back exactly what was reviewed:");
     demo.litze(&app, &["apply", "../search", "first"])?;
     println!("$ git status --short");

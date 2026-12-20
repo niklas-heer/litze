@@ -20,15 +20,72 @@ An agent’s next edit stays in its own workspace.
 [Documentation](https://litze.nheer.io/docs/) ·
 [Vision](docs/vision.md) · [Release readiness](docs/release.md)
 
-## What happens when an agent keeps editing?
+## Give each agent a directory
 
-You try the API and the panel together. While you’re looking at the
-result, the API agent changes the response format. You still want
-the first version for this review.
+Try the [self-contained example](examples/agents.rs) with Git and Rust.
+It creates two temporary repositories, makes the three agents’ edits,
+builds the search app and checks which files come back.
 
-The [Rust library](src/lib.rs) keeps the version you picked. You can
-try the newer draft separately, compare the two and keep the one you
-want. The [vision](docs/vision.md) follows this workflow across projects.
+```sh
+git clone https://github.com/niklas-heer/litze.git
+cd litze
+cargo build --locked --bin litze
+cargo run --locked --example agents
+```
+
+For your own project, [install Litze](docs/release.md#install-from-source)
+and run this from the root of a small Git checkout.
+
+```sh
+litze start ../search api ui shortcuts
+```
+
+Point your coding agents at `../search/api`, `../search/ui` and
+`../search/shortcuts`. Each gets a copy of the last commit. Your local
+edits stay in your checkout. The agents just save files.
+
+## Try the panel with the API
+
+```sh
+litze status ../search
+litze try ../search first api ui
+litze diff ../search first
+```
+
+Ask those two agents to pause writes while `try` takes the snapshot.
+Open **`../search/reviews/first`** and run the app there. The shortcuts
+are still in progress, so you left them out. The API agent can change
+the response format again while you look at the first version.
+Run `litze status ../search` again. The review now marks the API draft
+as `(changed since)` so you can see exactly who moved on.
+
+## Bring in the icon
+
+Suppose you have a design system checked out next to your app. Try
+the current drafts with one file from that project’s latest commit.
+
+```sh
+litze try ../search with-icon api ui \
+  --from ../design-system icons/search.svg assets/search.svg
+```
+
+Open `../search/reviews/with-icon`. This review has the icon **and**
+any changes the API and UI agents made since `first`. Both versions
+are available side by side.
+
+Prefer the original? Back in your project, take just that version.
+
+```sh
+litze apply ../search first
+git status --short
+```
+
+You get unstaged changes. Your other local edits, the newer API draft
+and the shortcuts stay where they were. You still decide what to commit.
+
+[Read the workspace guide](docs/agents.md) before trying this on real work.
+The preview uses full copies of regular files. It requires a stable
+checkout during apply. It can’t rebase a session onto a new commit.
 
 ## How the Rust library works
 
@@ -59,15 +116,16 @@ your existing repository as the authoritative history.
 
 | Component | Try it | Boundary |
 | --- | --- | --- |
-| [litze](docs/cli.md) | Compose edits and diagnose failures | Rust library with custom checks. Stateless CLI with built-in checks on UTF-8 files. |
+| [litze workspaces](docs/agents.md) | Try selected agents’ edits together | Local Git repositories, one pinned base, trusted agents. |
+| [litze JSON commands](docs/cli.md) | Compose edits and diagnose failures | Built-in checks on UTF-8 files. Use the Rust library for custom checks. |
 | [litze-store](docs/storage.md) | Save drafts and recover a checked release | Rust library for trusted local directories on Linux and macOS. |
 | [litze-sync](docs/sync.md) | Exchange missing records locally or over SSH | Peers can read every saved draft. Pause writers during sync. |
 | [litze-mount](docs/mount.md) | Open two directories on one snapshot and [hold a draft](docs/collection.md) | Linux FUSE, regular files, whole-file reads and private edits. |
 | [litze-ci](docs/delivery.md) | [Select checks](docs/policies.md), run a plan and promote its tested artifact | Trusted workers and one local artifact. Container builds require rootless Podman on Linux. |
 
 The [vision](docs/vision.md) is to try a teammate’s checkpoint with your
-own edits directly from the editor. Today you supply the base and edits.
-You decide what to put back into your project.
+own edits directly from the editor. Today you choose the agents by name
+and open the review directory yourself.
 
 ## Evidence and limits
 
@@ -81,7 +139,7 @@ against years of changes.
 
 ## Development
 
-The default workspace build needs Rust 1.97 or newer for Morrow.
+Use Git and Rust 1.97 or newer for the default build with Morrow.
 The checkout pins a tested version. With [mise](https://mise.jdx.dev/),
 run `mise install` and `mise run check`. Run `mise run ci` with a
 container engine for the Linux Dagger job.
@@ -108,11 +166,10 @@ opt-in kernel tests, SSH checks and performance measurements.
 ### Website
 
 Edit the [homepage](site/index.html) or a guide in [docs](docs/).
-`mise run site-check` compares the interactive demo with the CLI, checks
+`mise run site-check` runs the three-agent CLI example, checks
 links and builds the [searchable manual](https://litze.nheer.io/docs/)
 in `scratch/site`. The [generator](tools/site) runs separately from the
-Rust library. If the example output changes, run `mise run site-demo`
-and review the [updated data](site/demo-data.js) before committing.
+Rust library.
 Maintainers can run `mise run site-deploy` with Node.js
 and an authenticated Wrangler session to update the live site.
 
