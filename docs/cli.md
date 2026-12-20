@@ -34,6 +34,56 @@ target/debug/litze example | target/debug/litze diagnose --budget 8 --json
 The four commands that read a request require `--json`. Without it they print
 usage and exit with status 2. Run `litze demo` for the text walkthrough.
 
+## Review two Git branches without switching
+
+Suppose your HTTP client has two config files. The `more-attempts`
+branch changes `config/retry.toml` and `longer-timeout` changes
+`config/http.toml`. Both branches started from the same commit.
+
+Use Git to read those files from the commits. This example needs Bash,
+`jq` and the [installed command](release.md#install-from-source).
+Run it from the root of your client repository. It makes no checkout
+or index changes.
+
+```bash
+(
+  set -euo pipefail
+  a=$(git rev-parse --verify 'more-attempts^{commit}')
+  b=$(git rev-parse --verify 'longer-timeout^{commit}')
+  base=$(git merge-base "$a" "$b")
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  git show "$base:config/http.toml" > "$tmp/http"
+  git show "$base:config/retry.toml" > "$tmp/retry"
+  git show "$a:config/retry.toml" > "$tmp/a"
+  git show "$b:config/http.toml" > "$tmp/b"
+
+  jq -n --rawfile http "$tmp/http" --rawfile retry "$tmp/retry" \
+    --rawfile a "$tmp/a" --rawfile b "$tmp/b" '{
+      version: 1,
+      base: {"config/http.toml": $http, "config/retry.toml": $retry},
+      changes: [
+        {name:"more-attempts", edits:[
+          {op:"write", path:"config/retry.toml", content:$a}]},
+        {name:"longer-timeout", edits:[
+          {op:"write", path:"config/http.toml", content:$b}]}
+      ],
+      checks: [{kind:"deadline", limit_secs:6}]
+    }' | litze diagnose --budget 4 --json |
+    jq '.diagnosis | {complete, minimal_failing, largest_passing}'
+)
+```
+
+With two attempts and a two-second timeout on the base, raising each
+value to three breaks the deadline only when both changes are present.
+Keep the extra attempt and ask the other author to revise the timeout,
+or vice versa.
+
+This checks only the named UTF-8 files and the deadline rule below.
+It ignores all other changes on the branches, including uncommitted edits.
+Git supplies the bytes. Litze neither imports the commit history nor
+merges anything into your branch.
+
 ## Request
 
 `litze example` prints this request. Two changes pass the deadline alone and

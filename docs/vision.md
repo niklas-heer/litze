@@ -1,20 +1,41 @@
-# What if you could try anyone’s work without switching away from yours?
+# Version control for work in progress
 
-You’re changing a client while two agents try different fixes in the server.
-You want to run your client against the second fix. The first agent is still
-working. You have a local experiment you’d rather keep to yourself.
+You’re editing an HTTP client. A teammate has just changed how it retries
+requests. A coding agent is trying a longer timeout. You want to know
+whether your client still meets its deadline with both changes.
 
-Pick the second agent’s checkpoint and choose **Try with my edits**.
-The tests run against that combination. While they run, you can keep typing.
-If the agent changes the fix, the result still tells you exactly what you
-tested. Share the failure with the agent, keep one useful edit or discard
-the experiment. Nobody has to put their work back.
+A clean merge tells you the edits fit together as text. A passing test
+on each branch tells you how each behaves on its own. Neither answers
+your question. You need to run the test on the combination, then keep
+a record of exactly which versions you tried.
 
-That’s the experience we want. The [prototype](../README.md) handles
-in-memory workspaces, whole-file conflicts and checks. You can try
+## What Litze does today
+
+In the [Rust library](../src/lib.rs), start with one snapshot of paths and
+bytes. Fork a private workspace for each contributor. Freeze each set of
+edits as a revision and select the revisions to check together. Litze
+calls that combination a **candidate**. It keeps the base, the selected
+revisions and any conflict decisions in the candidate’s identity.
+
+If the test fails, [diagnose the interaction](cli.md#diagnose). You can
+try a smaller selection or a revised fix against the same base. Edits
+made while the test runs stay in their own workspaces. Accepting a
+passing candidate returns the snapshot you tested.
+
+The [source preview](release.md) also has separate tools for
 [local recovery](storage.md), [sync between trusted stores](sync.md),
-[Linux mounts](mount.md) and [delivery](delivery.md).
-The rest of this page describes a possible design. It assumes no Git repository or protocol.
+[Linux mounts](mount.md) and [verification and delivery](delivery.md).
+
+## What we want the editor to do
+
+Select a teammate’s checkpoint and choose **Try with my edits**.
+Keep typing while the tests run. If the checkpoint changes, see both
+the version you tested and the newer one. Send the teammate a failing
+combination they can reproduce. Keep the edits that passed.
+
+That editor workflow and the project catalog below are proposals.
+The current library takes its inputs from the caller. It can work
+without a Git repository.
 
 ## Browse everything you can use
 
