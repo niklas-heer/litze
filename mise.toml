@@ -22,7 +22,10 @@ run = [
   "cargo run --locked --quiet --example warehouse",
 ]
 
-
 [tasks.score]
 description = "Measure composition time and retained memory on Linux"
 run = "cargo run --locked --release --example score"
+
+[tasks.verification-cost]
+description = "Time diagnosis, freezing, checking and accepting a candidate"
+run = "cargo run --locked --release --example verification_cost"
