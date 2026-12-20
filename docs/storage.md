@@ -15,6 +15,7 @@ The [example](../crates/litze-store/examples/recover.rs) creates a temporary
 directory, discards the reply, reopens the store and checks the result.
 It removes the directory when it finishes. To keep your own records,
 create a dedicated directory and open it with `Store::new(Disk::open(path)?)`.
+To copy these records to another trusted machine, see the [sync guide](sync.md).
 The core `litze` library still does no I/O.
 
 ## What survives
@@ -192,4 +193,4 @@ The base and edits contain repetitive text. Allocated disk space can differ.
 A revision read decodes the whole base. Rebuild shares decoded bases within
 one scan, but still reconstructs a tree for every release. This small,
 single-writer workload leaves cold starts, large histories, concurrent
-throughput and network costs open. It earns no scale points.
+throughput and wide-area network costs open. It earns no scale points.

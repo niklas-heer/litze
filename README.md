@@ -8,7 +8,8 @@ Try your edits with a coding agent’s latest fix. Litze lets you test
 them together before you merge, while both of you keep working.
 
 Litze is an experimental Rust library. You can try changes in memory or
-save drafts and checked releases on local disk. Neither requires Git.
+save drafts and checked releases to disk and [share them over SSH](docs/sync.md).
+Litze works without Git.
 
 ## Why did the warehouse ship the same order twice?
 
@@ -112,13 +113,30 @@ You get one release. Both drafts are still readable, and the saved check
 result belongs to the combination you chose. The [local store](docs/storage.md)
 also has tests that stop a real process during each step of the write.
 
+## What if both agents worked offline?
+
+Delivery and Tracing save their drafts on separate machines. When they
+reconnect, the reviewer gets both versions. After review, each agent gets
+the same checked release. If the connection drops, run the exchange again.
+Litze sends only the records the other side still needs.
+
+Try it with three temporary stores on one machine.
+
+```sh
+cargo run --locked -p litze-sync --example offline
+```
+
+The [sync guide](docs/sync.md) shows how to connect over SSH. **Both peers
+can read every draft and supply releases.** Give private work its own store.
+
 ## Scope
 
 Workspaces share memory inside one process and provide no security isolation.
 Litze compares whole files. The optional `litze-store` crate targets trusted
-local directories on Linux and macOS. The CLI remains stateless. There’s
-no mounted filesystem, remote sync, policy language or distributed test
-runner yet.
+local directories on Linux and macOS. The `litze` CLI remains stateless.
+The separate `litze-sync` command exchanges whole stores while writers
+are idle. There’s no mounted filesystem, policy language or distributed
+test runner yet.
 
 The [prototype scorecard](docs/scorecard.md) and [benchmarks](docs/performance.md)
 cover in-memory work. The [design proposal](docs/vision.md) describes
@@ -135,6 +153,7 @@ cargo test --workspace --locked --all-features
 cargo run --locked --quiet -- demo
 cargo run --locked --quiet --example warehouse
 cargo run --locked --quiet -p litze-store --example recover
+cargo run --locked --quiet -p litze-sync --example offline
 ```
 
 With [mise](https://mise.jdx.dev/), run `mise install` and `mise run check`
@@ -142,6 +161,7 @@ for those same steps. Run `mise run ci` with a container engine for the
 Linux Dagger job. Use `mise run score` on Linux to measure composition
 and retained memory. Run `mise run verification-cost` to time diagnosis
 and the steps from private edits to an accepted snapshot. Use
-`mise run storage-cost` to measure local writes and recovery.
+`mise run storage-cost` to measure local writes and recovery. Run
+`mise run sync-cost` to measure a small TCP exchange on one machine.
 
 [MIT license](LICENSE)

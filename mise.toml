@@ -21,6 +21,7 @@ run = [
   "cargo run --locked --quiet -- demo",
   "cargo run --locked --quiet --example warehouse",
   "cargo run --locked --quiet -p litze-store --example recover",
+  "cargo run --locked --quiet -p litze-sync --example offline",
 ]
 
 [tasks.score]
@@ -38,3 +39,11 @@ run = "cargo run --locked --quiet -p litze-store --example recover"
 [tasks.storage-cost]
 description = "Measure local record writes, publication, retries and recovery"
 run = "cargo run --locked --release -p litze-store --example storage_cost"
+
+[tasks.sync-demo]
+description = "Reconcile two offline drafts and share a checked release over loopback TCP"
+run = "cargo run --locked --quiet -p litze-sync --example offline"
+
+[tasks.sync-cost]
+description = "Measure loopback transfer latency and bytes for three store states"
+run = "cargo run --locked --release -p litze-sync --example sync_cost"

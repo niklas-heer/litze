@@ -11,7 +11,8 @@ tested. Share the failure with the agent, keep one useful edit or discard
 the experiment. Nobody has to put their work back.
 
 That’s the experience we want. The [prototype](../README.md) handles
-in-memory workspaces, whole-file conflicts, checks and [local recovery](storage.md).
+in-memory workspaces, whole-file conflicts, checks, [local recovery](storage.md)
+and [sync between trusted stores](sync.md).
 The rest of this page describes a possible design. It assumes no Git repository or protocol.
 
 ## Browse everything you can use
@@ -90,8 +91,10 @@ six changes. The [model tests](../tests/model.rs) also replay two decisions
 in both orders and follow files through repeated moves. They compare
 diagnosis with all 256 ways a check can behave across three changes. The
 [local store](storage.md) runs its write protocol against a simulated
-directory and a real one. The remaining [distributed experiments](distributed-scorecard.md)
-need a network and independent machines.
+directory and a real one. The [sync tests](sync.md) reconnect offline
+writers and restart a server on one machine. The remaining
+[distributed experiments](distributed-scorecard.md) include remote checks
+and access to files on demand.
 
 The bigger question is how much attention this saves. Give teams the same
 failure with ten concurrent changes. Measure the time to identify the

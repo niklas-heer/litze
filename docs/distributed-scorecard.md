@@ -1,9 +1,9 @@
 # How we’ll assess a distributed Litze
 
-**25/100 on 20 December 2026.** Five experiments pass on one
-machine. Litze can recover a local release when the process stops before
-the caller gets a reply. We have yet to test clients reconnecting to a
-server. The [in-memory score](scorecard.md) stays separate.
+**40/100 on 20 December 2026.** Eight experiments pass on one machine.
+Two offline writers can reconnect in either order. If the server stops
+before the reply arrives, retrying finds the original release. The
+[in-memory score](scorecard.md) stays separate.
 
 Give each of the following experiments five points once a repeatable test
 or recorded measurement demonstrates it. A feature description earns no
@@ -27,23 +27,30 @@ reproduction you can find.
 Treat lost work, unauthorized access, duplicate releases and accepting the
 wrong test result as release blockers regardless of the total.
 
-## Evidence for the first 25 points
+## Evidence for the first 40 points
 
 | Area | Earned | What we observed |
 | --- | ---: | --- |
 | Simulation | 15/15 | A missing directory sync in a disposable copy lost a snapshot at seed 14, step count 1. Replaying it reproduced the failure. The [model](../crates/litze-store/tests/simulation/harness.rs) checked 100,000 actions across 1,000 seeds. The [replay test](../crates/litze-store/tests/simulation/replay.rs) matched the simulator’s exact calls and lost reply against a real disk writer in a child process. |
 | Storage | 10/15 | The [disk tests](../crates/litze-store/tests/disk.rs) stopped a process at all 29 write boundaries. Every acknowledged record survived. A fresh handle rebuilt the index from the records. Garbage collection remains open. |
-| Synchronization | 0/15 | The local retry kept both drafts and exactly one release. We still need to lose the server’s reply and retry over a network. |
+| Synchronization | 15/15 | The [TCP tests](../crates/litze-sync/tests/network.rs) reconnected two writers to a third store in both orders. Interrupted uploads and downloads resumed with only missing records. After a lost reply and server restart, one release remained with the original evidence and both drafts. |
 
-The [test commands and measurements](storage.md) describe the filesystem
-assumptions and the failure model. The real driver tests stop processes.
-Only the simulator discards unsynced state. No scale points come from the
-small local benchmark. All other areas have zero points.
+## How we tested synchronization
 
-## First client and server experiment
+Each row earned five points. The tests use loopback TCP and separate
+directories on one machine.
 
-Have two agents edit the same file offline. Reconnect them and let a reviewer
-choose one version. Stop the server after it records the release but before
-the client gets the reply. Restart it and retry the request. Both drafts
-must still be readable, the release must appear once and its evidence must
-refer to the chosen revision.
+| Experiment | What we checked |
+| --- | --- |
+| Reconnect offline writers | Both orders produced identical files, both drafts and the same review decision. |
+| Resume an interrupted transfer | We cut uploads in 16 places and a download halfway through a release. Only complete records appeared. Retries skipped those records. |
+| Lose the reply | The server exited one byte before completing its reply. The release was already readable. After restart the retry transferred zero records and preserved the original decision and evidence. |
+
+A separate test confirmed that conflicting evidence for one candidate
+stops both peers before they transfer even unrelated drafts. The
+[sync guide](sync.md) includes the commands, a replay at every byte
+position and measurements for small stores.
+
+The [local recovery tests](storage.md) stop processes. Only the simulator
+discards unsynced state. All other areas have zero points. We have yet to
+test independent machines, outside contributors or large histories.

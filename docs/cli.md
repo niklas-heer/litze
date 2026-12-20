@@ -3,7 +3,8 @@
 The `litze` binary reads one JSON request on standard input and prints one
 JSON document on standard output. Agents use it to combine named edits
 against a base, run built-in checks, resolve conflicts and search for
-changes that fail together. It never runs shell commands.
+changes that fail together. It never runs shell commands. For saved
+drafts and releases, use the separate [litze-sync command](sync.md).
 
 Every request and response carries `"version": 1`. A response is a single
 line ending in a newline. Object keys are sorted. Litze sorts changes, conflicts and

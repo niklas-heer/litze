@@ -1,0 +1,15 @@
+[package]
+name = "litze-sync"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Synchronize trusted Litze stores over a bidirectional stream."
+license = "MIT"
+publish = false
+
+[dependencies]
+litze = { path = "../.." }
+litze-store = { path = "../litze-store" }
+
+[lints]
+workspace = true
