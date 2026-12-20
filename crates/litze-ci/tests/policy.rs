@@ -487,3 +487,30 @@ pub fn select() -> String uses [changed, revision_count] {
         assert_eq!(again.id, observed.id);
     }
 }
+
+#[test]
+fn the_compact_record_limit_includes_the_digest_and_result() {
+    const LIMIT: usize = 4 * 1024 * 1024;
+    let base = base();
+    let mut rules = selector(CONSTANT, &[]);
+    rules.checks.insert("extra".into(), recipe(""));
+    let (_, small) = select_snapshot(&base, &rules).unwrap();
+    let fill = LIMIT - serde_json::to_vec(&small).unwrap().len();
+    rules
+        .checks
+        .insert("extra".into(), recipe(&"x".repeat(fill)));
+    let (_, exact) = select_snapshot(&base, &rules).unwrap();
+    assert_eq!(serde_json::to_vec(&exact).unwrap().len(), LIMIT);
+    replay(&exact).unwrap();
+    rules
+        .checks
+        .insert("extra".into(), recipe(&"x".repeat(fill + 1)));
+    assert!(error_text(select_snapshot(&base, &rules)).contains("4 mib"));
+
+    // An oversized registry is rejected before the compiler sees bad source.
+    rules.source = "invalid script".into();
+    rules
+        .checks
+        .insert("extra".into(), recipe(&"x".repeat(LIMIT)));
+    assert!(error_text(select_snapshot(&base, &rules)).contains("4 mib"));
+}

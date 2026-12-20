@@ -146,12 +146,13 @@ observations 50 and 95 in sorted order.
 
 | Operation | Median µs | p95 µs | Maximum µs |
 | --- | ---: | ---: | ---: |
-| Fixed recipe plan | 1105.32–1306.19 | 1228.47–1524.85 | 1442.36–1968.39 |
-| Morrow-selected plan | 1145.06–1354.33 | 1259.29–1559.49 | 1825.97–2200.55 |
-| Replay | 53.40–64.51 | 105.42–112.59 | 149.59–211.59 |
+| Fixed recipe plan | 529.81–537.27 | 570.17–688.74 | 754.42–1764.20 |
+| Morrow-selected plan | 547.48–558.52 | 591.92–1004.51 | 954.57–1924.53 |
+| Replay | 19.03–19.91 | 33.78–46.25 | 44.43–110.24 |
 
 We measured wall time on 20 December 2026 with Rust 1.100.1, Linux
 7.3.6 and an AMD Ryzen 7 PRO 7840U. The scheduler chose the CPU.
 The inputs were in memory. Timings exclude composition, result checks,
 dropping results, file I/O, SSH and running the chosen recipe.
+The first run had the highest p95 for all three operations.
 This small workload earns no [scale points](distributed-scorecard.md).

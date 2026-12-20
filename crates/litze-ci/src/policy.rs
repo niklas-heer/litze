@@ -94,48 +94,97 @@ pub struct Record {
     pub id: BlobId,
 }
 
-/// The fields [`Record::id`] covers, in their canonical order.
-#[derive(Serialize)]
-struct Covered<'a> {
-    format: u32,
-    engine: &'a str,
-    selector: &'a Selector,
+// The compact record appends ,"id":"<64 hex digits>" before the closing
+// brace. Stop serialization at the remaining budget, including on replay.
+const COVERED_LIMIT: usize = MAX_RECORD - (br#","id":"""#.len() + 64);
+
+struct Encoding {
+    hash: io::BufWriter<blake3::Hasher>,
+    remaining: usize,
+}
+
+impl io::Write for Encoding {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() > self.remaining {
+            return Err(invalid("selection record exceeds the 4 MiB limit"));
+        }
+        let n = self.hash.write(bytes)?;
+        self.remaining -= n;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.hash.flush()
+    }
+}
+
+/// Encode the inputs once before calling the VM. Leave the JSON object
+/// open so adding the result never requires a second pass over the registry.
+fn encode_inputs(
+    selector: &Selector,
     candidate: CandidateId,
-    paths: &'a [String],
+    paths: &[String],
     revisions: u32,
-    selected: &'a str,
-    fuel_used: u64,
+    result: impl FnOnce() -> io::Result<(String, u64)>,
+) -> io::Result<(BlobId, String, u64)> {
+    use serde::ser::{SerializeStruct, Serializer};
+    let mut bytes = Encoding {
+        hash: io::BufWriter::new(blake3::Hasher::new_derive_key(RECORD_CONTEXT)),
+        remaining: COVERED_LIMIT,
+    };
+    let mut encoder = serde_json::Serializer::new(&mut bytes);
+    let mut fields = encoder
+        .serialize_struct("Record", 8)
+        .map_err(invalid_json)?;
+    fields
+        .serialize_field("format", &FORMAT)
+        .map_err(invalid_json)?;
+    fields
+        .serialize_field("engine", morrow::VERSION)
+        .map_err(invalid_json)?;
+    fields
+        .serialize_field("selector", selector)
+        .map_err(invalid_json)?;
+    fields
+        .serialize_field("candidate", &candidate)
+        .map_err(invalid_json)?;
+    fields
+        .serialize_field("paths", paths)
+        .map_err(invalid_json)?;
+    fields
+        .serialize_field("revisions", &revisions)
+        .map_err(invalid_json)?;
+    let (selected, fuel_used) = result()?;
+    fields
+        .serialize_field("selected", &selected)
+        .map_err(invalid_json)?;
+    fields
+        .serialize_field("fuel_used", &fuel_used)
+        .map_err(invalid_json)?;
+    fields.end().map_err(invalid_json)?;
+    let hash = bytes
+        .hash
+        .into_inner()
+        .map_err(std::io::IntoInnerError::into_error)?;
+    let id = BlobId::from_bytes(hash.finalize().into());
+    Ok((id, selected, fuel_used))
+}
+
+fn invalid_json(error: serde_json::Error) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, error)
 }
 
 impl Record {
+    // Format and engine are checked against this build before replay.
     fn digest(&self) -> io::Result<BlobId> {
-        let bytes = serde_json::to_vec(&Covered {
-            format: self.format,
-            engine: &self.engine,
-            selector: &self.selector,
-            candidate: self.candidate,
-            paths: &self.paths,
-            revisions: self.revisions,
-            selected: &self.selected,
-            fuel_used: self.fuel_used,
-        })
-        .map_err(io::Error::other)?;
-        Ok(BlobId::from_bytes(
-            blake3::Hasher::new_derive_key(RECORD_CONTEXT)
-                .update(&bytes)
-                .finalize()
-                .into(),
-        ))
-    }
-
-    fn check_size(&self) -> io::Result<()> {
-        let size = serde_json::to_vec(self).map_err(io::Error::other)?.len();
-        if size > MAX_RECORD {
-            return Err(invalid(format!(
-                "selection record is {size} bytes, above the {MAX_RECORD} byte limit"
-            )));
-        }
-        Ok(())
+        let (id, _, _) = encode_inputs(
+            &self.selector,
+            self.candidate,
+            &self.paths,
+            self.revisions,
+            || Ok((self.selected.clone(), self.fuel_used)),
+        )?;
+        Ok(id)
     }
 }
 
@@ -226,32 +275,23 @@ pub fn replay(record: &Record) -> io::Result<()> {
             record.selected
         )));
     }
-    record.check_size()?;
     if record.digest()? != record.id {
         return Err(malformed(
             "selection record identity does not match its contents",
         ));
     }
-    let fresh = evaluate(
-        record.candidate,
-        record.paths.clone(),
-        record.revisions,
-        &record.selector,
-    )?;
-    if fresh.selected != record.selected {
+    let (selected, fuel_used) = choose(&record.selector, &record.paths, record.revisions)?;
+    if selected != record.selected {
         return Err(malformed(format!(
             "replay selected {:?}, record says {:?}",
-            fresh.selected, record.selected
+            selected, record.selected
         )));
     }
-    if fresh.fuel_used != record.fuel_used {
+    if fuel_used != record.fuel_used {
         return Err(malformed(format!(
             "replay used {} fuel, record says {}",
-            fresh.fuel_used, record.fuel_used
+            fuel_used, record.fuel_used
         )));
-    }
-    if fresh.id != record.id {
-        return Err(malformed("replayed selection record identity differs"));
     }
     Ok(())
 }
@@ -267,21 +307,10 @@ fn evaluate(
     // Candidate edits already arrive in path order. Replay verifies the
     // order before it reaches this point.
     check_paths(&paths)?;
-    let (selected, fuel_used) = runtime::evaluate(
-        &selector.source,
-        &selector.grants,
-        selector.fuel,
-        selector.memory,
-        &paths,
-        revisions,
-    )?;
-    check_name(&selected)?;
-    if !selector.checks.contains_key(&selected) {
-        return Err(invalid(format!(
-            "policy selected unknown check {selected:?}"
-        )));
-    }
-    let mut record = Record {
+    let (id, selected, fuel_used) = encode_inputs(selector, candidate, &paths, revisions, || {
+        choose(selector, &paths, revisions)
+    })?;
+    Ok(Record {
         format: FORMAT,
         engine: morrow::VERSION.to_owned(),
         selector: selector.clone(),
@@ -290,11 +319,26 @@ fn evaluate(
         revisions,
         selected,
         fuel_used,
-        id: BlobId::from_bytes([0; 32]),
-    };
-    record.id = record.digest()?;
-    record.check_size()?;
-    Ok(record)
+        id,
+    })
+}
+
+fn choose(selector: &Selector, paths: &[String], revisions: u32) -> io::Result<(String, u64)> {
+    let (selected, fuel_used) = runtime::evaluate(
+        &selector.source,
+        &selector.grants,
+        selector.fuel,
+        selector.memory,
+        paths,
+        revisions,
+    )?;
+    check_name(&selected)?;
+    if !selector.checks.contains_key(&selected) {
+        return Err(invalid(format!(
+            "policy selected unknown check {selected:?}"
+        )));
+    }
+    Ok((selected, fuel_used))
 }
 
 fn selected_recipe(record: &Record) -> io::Result<Recipe> {
