@@ -62,6 +62,10 @@ leaves the private edits in place. It requires the original snapshot in
 the [local store](storage.md). Anyone you [sync](sync.md) that store with
 can read the saved revision.
 
+The checkpoint also [holds the revision](collection.md) in this store.
+Use `litze-mount held alice cache store` to list Alice's holds. Release
+unwanted holds before discarding her state directory.
+
 ## Decide what to take offline
 
 A pin saves the file list and tree ID. If someone exports another version
@@ -115,7 +119,8 @@ between requests.
 - Use separate, non-nested directories. Keep the state directory private.
   Give each agent its own state and mountpoint. Only one process can open
   a state directory at a time. Start with empty state directories.
-  Unmount before using `status`, `prefetch`, `cat` or `checkpoint` on that state.
+  Unmount before using `status`, `prefetch`, `cat`, `checkpoint`,
+  `hold`, `held` or `unhold` on that state.
 - Agents with the same OS account can inspect each other’s state. Share
   an origin or cache only with people allowed to read everything in it.
   The tree ID binds paths, file identities and blob IDs. File sizes come

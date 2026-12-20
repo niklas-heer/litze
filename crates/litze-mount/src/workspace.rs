@@ -9,6 +9,9 @@
 //! - `manifest.json`: the pinned manifest, written last by
 //!   [`Workspace::create`]. Its presence marks the directory as a workspace.
 //! - `blobs/<blob id>`: the private content the index refers to.
+//! - `owner`: this workspace's opaque owner identity, the lowercase hex of a
+//!   [`BlobId`] and a newline. [`Workspace::owner`] creates it on first use
+//!   and never changes it afterwards.
 //!
 //! Every file is private to the owner (mode `0600`, directories `0700`) and
 //! opened without following symbolic links.
@@ -31,6 +34,15 @@
 //! Dropping an edit that restores a pinned file first seeds the shared cache
 //! with the verified original bytes, so a restored file stays readable
 //! offline.
+//!
+//! # Held revisions
+//!
+//! A workspace holds the store revisions it still needs, so that
+//! [`litze_store::collect`] keeps them. A hold is a pin in the store under the
+//! workspace's owner identity: it lives in the store, not in the state
+//! directory, and outlives the open [`Workspace`], its store handle and the
+//! process. [`Workspace::save_checkpoint`] holds every revision it saves until
+//! [`Workspace::unhold`] releases it explicitly.
 
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, BTreeSet};
@@ -43,7 +55,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use litze::{BlobId, Change, Snapshot, TreeId};
+use litze::{BlobId, Change, RevisionId, Snapshot, TreeId};
+use litze_store::{Disk, Store};
 use nix::errno::Errno;
 use nix::fcntl::{Flock, FlockArg, OFlag};
 use serde::{Deserialize, Serialize};
@@ -54,6 +67,7 @@ const LOCK: &str = "lock";
 const MANIFEST: &str = "manifest.json";
 const EDITS: &str = "edits.json";
 const BLOBS: &str = "blobs";
+const OWNER: &str = "owner";
 const TEMP_PREFIX: &str = ".litze-tmp-";
 const TEMP_HEX: usize = 32;
 const TEMP_ATTEMPTS: u32 = 16;
@@ -107,6 +121,8 @@ pub struct Workspace {
     index_generation: u64,
     /// Whether `blobs/` exists and its creation is durable.
     blobs_ready: bool,
+    /// The owner identity, once its file is known to be durable.
+    owner: Option<BlobId>,
     _lock: Flock<File>,
 }
 
@@ -184,6 +200,7 @@ impl Workspace {
             durable: true,
             index_generation: 0,
             blobs_ready: false,
+            owner: None,
             _lock: lock,
         })
     }
@@ -227,6 +244,7 @@ impl Workspace {
             durable: false,
             index_generation: 0,
             blobs_ready: false,
+            owner: None,
             _lock: lock,
         };
         workspace.check_consistent()?;
@@ -237,6 +255,12 @@ impl Workspace {
         let synced = if has_blobs { sync_dir(&blobs) } else { Ok(()) }
             .and_then(|()| sync_dir(&workspace.state));
         if synced.is_ok() {
+            // This barrier also confirmed the owner name. A damaged owner
+            // must still allow recovery of edits, so report errors only
+            // when a hold operation actually needs the identity.
+            if let Ok(owner) = workspace.stored_owner() {
+                workspace.owner = owner;
+            }
             workspace.durable = true;
             workspace.blobs_ready = has_blobs;
             workspace.collect_garbage();
@@ -406,6 +430,153 @@ impl Workspace {
             }
         }
         Ok(workspace.change())
+    }
+
+    /// This workspace's owner identity: unique, stable and opaque. The
+    /// first call creates it durably in the state directory; later calls and
+    /// reopened workspaces return the same identity.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidData` when the stored identity is corrupt or not a regular
+    /// file, and the underlying error when it cannot be written or synced.
+    /// A failed call can be retried: it then confirms what an earlier
+    /// attempt wrote instead of choosing another identity.
+    pub fn owner(&mut self) -> io::Result<BlobId> {
+        if let Some(owner) = self.owner {
+            return Ok(owner);
+        }
+        let owner = if let Some(owner) = self.stored_owner()? {
+            owner
+        } else {
+            let owner = fresh_owner(&self.state);
+            match link_new(&self.state, OWNER, format!("{owner}\n").as_bytes()) {
+                Ok(()) => owner,
+                // The lock rules out another writer, but never replace
+                // an identity that is already there.
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => self
+                    .stored_owner()?
+                    .ok_or_else(|| invalid(format!("{OWNER} vanished")))?,
+                Err(error) => return Err(error),
+            }
+        };
+        // The file may come from an earlier attempt whose sync failed.
+        fault("owner-sync")?;
+        sync_dir(&self.state)?;
+        self.owner = Some(owner);
+        Ok(owner)
+    }
+
+    /// The stored owner identity, if one was created.
+    fn stored_owner(&self) -> io::Result<Option<BlobId>> {
+        if let Some(owner) = self.owner {
+            return Ok(Some(owner));
+        }
+        let path = self.state.join(OWNER);
+        let mut file = match open_private(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        // One 64-digit ID followed by a newline. Bound reads even on a
+        // corrupt or sparse owner file.
+        let mut bytes = [0; 65];
+        if file.metadata()?.len() != bytes.len() as u64 {
+            return Err(invalid(format!("{OWNER} has the wrong length")));
+        }
+        file.read_exact(&mut bytes)?;
+        std::str::from_utf8(&bytes)
+            .ok()
+            .and_then(|text| text.strip_suffix('\n'))
+            .and_then(|text| {
+                text.parse::<BlobId>()
+                    .ok()
+                    .filter(|owner| owner.to_string() == text)
+            })
+            .map(Some)
+            .ok_or_else(|| invalid(format!("{OWNER} is corrupt")))
+    }
+
+    /// Holds `revision` in `store` for this workspace, so that garbage
+    /// collection keeps it until [`Workspace::unhold`] releases it. Holding a
+    /// held revision again succeeds without change.
+    ///
+    /// # Errors
+    ///
+    /// [`litze_store::Error::InvalidInput`] when the revision is not based on
+    /// the pinned tree, a store error when it is missing or invalid, and
+    /// [`litze_store::Error::Io`] when the hold cannot be persisted.
+    pub fn hold(
+        &mut self,
+        store: &mut Store<Disk>,
+        revision: RevisionId,
+    ) -> Result<(), litze_store::Error> {
+        store.pin_revision_with(revision, |change| {
+            if change.base_tree() != self.manifest.tree {
+                return Err(litze_store::Error::InvalidInput {
+                    reason: "the revision is not based on the pinned tree",
+                });
+            }
+            Ok(self.owner()?)
+        })
+    }
+
+    /// Releases this workspace's hold on `revision`. Releasing a revision
+    /// that is not held succeeds without change. Other workspaces' holds
+    /// stay.
+    ///
+    /// # Errors
+    ///
+    /// A store error when the hold cannot be removed durably, and
+    /// `InvalidData` as [`litze_store::Error::Io`] for a corrupt owner.
+    pub fn unhold(
+        &mut self,
+        store: &mut Store<Disk>,
+        revision: RevisionId,
+    ) -> Result<(), litze_store::Error> {
+        // Without an identity, this workspace never held anything.
+        let Some(owner) = self.stored_owner()? else {
+            return Ok(());
+        };
+        store.unpin_revision(owner, revision)
+    }
+
+    /// The revisions this workspace holds in `store`, sorted.
+    ///
+    /// # Errors
+    ///
+    /// A store error when the holds cannot be read, and `InvalidData` as
+    /// [`litze_store::Error::Io`] for a corrupt owner.
+    pub fn held(&self, store: &Store<Disk>) -> Result<Vec<RevisionId>, litze_store::Error> {
+        let Some(owner) = self.stored_owner()? else {
+            return Ok(Vec::new());
+        };
+        store.pinned_revisions(owner)
+    }
+
+    /// Checkpoints the private edits as a revision named `name` on the
+    /// pinned tree, stores it in `store` and holds it for this workspace.
+    /// Saving the same edits again returns the same revision.
+    ///
+    /// The store handle keeps garbage collection out between storing and
+    /// holding, so a successful return means the revision is stored and
+    /// held. After a failure the revision may be stored without a hold;
+    /// retrying completes it.
+    ///
+    /// # Errors
+    ///
+    /// [`litze_store::Error::Io`] for a workspace or write failure, and a
+    /// store error when the pinned tree is missing or invalid in `store`.
+    pub fn save_checkpoint(
+        &mut self,
+        store: &mut Store<Disk>,
+        name: &str,
+    ) -> Result<RevisionId, litze_store::Error> {
+        // Settle the identity first, so a failure here stores nothing.
+        let owner = self.owner()?;
+        let base = store.snapshot(self.manifest.tree)?;
+        let change = self.checkpoint(&base, name)?;
+        store.put_pinned_revision(owner, &change)
     }
 
     /// The update that shows `bytes` at `path`. Content that restores the
@@ -723,16 +894,22 @@ fn lock(state: &Path) -> io::Result<Flock<File>> {
     })
 }
 
-/// Reads a regular file without following a symbolic link.
-fn read_private(path: &Path) -> io::Result<Vec<u8>> {
-    let mut file = no_follow(OpenOptions::new().read(true))
+/// Refuse symbolic links and avoid blocking on a FIFO before checking its type.
+fn open_private(path: &Path) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags((OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK).bits())
         .open(path)
         .map_err(|error| symlink_error(error, path))?;
-    let meta = file.metadata()?;
-    if !meta.is_file() {
+    if !file.metadata()?.is_file() {
         return Err(invalid(format!("{} is not a regular file", path.display())));
     }
-    let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
+    Ok(file)
+}
+
+fn read_private(path: &Path) -> io::Result<Vec<u8>> {
+    let mut file = open_private(path)?;
+    let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
     Ok(bytes)
 }
@@ -858,6 +1035,31 @@ fn temp_name() -> String {
     name
 }
 
+/// A fresh owner identity. Not a secret: it only has to be unique, so it
+/// mixes per-process random hash keys, the process, a counter, the clock and
+/// the state directory.
+fn fresh_owner(state: &Path) -> BlobId {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let count = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |time| time.as_nanos());
+    let mut seed = Vec::new();
+    for part in 0..4_u8 {
+        let mut hasher = RandomState::new().build_hasher();
+        hasher.write_u8(part);
+        hasher.write_u32(std::process::id());
+        hasher.write_u64(count);
+        hasher.write_u128(nanos);
+        seed.extend_from_slice(&hasher.finish().to_le_bytes());
+    }
+    seed.extend_from_slice(&std::process::id().to_le_bytes());
+    seed.extend_from_slice(&count.to_le_bytes());
+    seed.extend_from_slice(&nanos.to_le_bytes());
+    seed.extend_from_slice(state.as_os_str().as_encoded_bytes());
+    BlobId::of(&seed)
+}
+
 fn is_temp_name(name: &str) -> bool {
     name.strip_prefix(TEMP_PREFIX).is_some_and(|rest| {
         rest.len() == TEMP_HEX
@@ -910,7 +1112,7 @@ const fn fault(_point: &str) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{BLOBS, EDITS, FAULT, Workspace};
+    use super::{BLOBS, EDITS, FAULT, OWNER, Workspace};
     use crate::source::{Cache, Directory};
     use litze::{BlobId, Snapshot};
     use std::io;
@@ -966,6 +1168,34 @@ mod tests {
         assert_eq!(workspace.read("a.txt")?, b"two");
         assert_eq!(workspace.read("c.txt")?, b"three");
         assert!(!workspace.edits().contains_key("b.txt"));
+        Ok(())
+    }
+
+    #[test]
+    fn owner_retry_after_failed_sync_keeps_the_written_identity() -> io::Result<()> {
+        let root = fresh("owner-sync")?;
+        let base = Snapshot::new([("a.txt", "base\n")]);
+        let manifest = Directory::open(&root.join("origin"))?.publish(&base)?;
+        let cache = Cache::open(&root.join("cache"))?;
+        let state = root.join("state");
+        let mut workspace = Workspace::create(&state, manifest, cache.clone(), None)?;
+        arm("owner-sync");
+        assert!(workspace.owner().is_err());
+        let written = std::fs::read_to_string(state.join(OWNER))?;
+        let owner = workspace.owner()?;
+        assert_eq!(
+            written,
+            format!("{owner}\n"),
+            "a retry confirms, never replaces"
+        );
+        drop(workspace);
+        let mut workspace = Workspace::open(&state, cache, None)?;
+        assert_eq!(
+            workspace.owner,
+            Some(owner),
+            "open already synced the owner"
+        );
+        assert_eq!(workspace.owner()?, owner);
         Ok(())
     }
 

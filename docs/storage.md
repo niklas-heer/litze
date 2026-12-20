@@ -80,8 +80,9 @@ The directory must already exist on a trusted local filesystem that
 supports hard links and honors file and directory sync. Keep the directory
 and its ancestors in place while the store is open. A crash can leave a
 private file named `.litze-tmp-` followed by 32 lowercase hex digits. A
-scan ignores those files. Litze keeps all history and has no garbage
-collector.
+scan ignores those files. [Draft collection](collection.md) can remove
+explicitly named, unreferenced revisions. All releases and the records
+they depend on stay in the store.
 
 ## Recovery tests
 

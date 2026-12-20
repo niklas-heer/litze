@@ -8,9 +8,10 @@ use std::{
     path::Path,
 };
 
-use litze::Snapshot;
+use litze::{RevisionId, Snapshot};
 use litze_mount::{Cache, Directory, Manifest, Workspace};
-use litze_store::{Disk, Store};
+use litze_store::{Collection, Disk, Store};
+use serde::Serialize;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -24,11 +25,44 @@ const HELP: &str = "litze-mount uses existing, separate directories for the stor
   litze-mount cat STATE CACHE ORIGIN FILE     Read one file
   litze-mount prefetch STATE CACHE ORIGIN [FILE]
   litze-mount evict CACHE BLOB                Discard one shared clean blob
-  litze-mount checkpoint STATE CACHE STORE NAME
+  litze-mount checkpoint STATE CACHE STORE NAME  Save and hold a revision
+  litze-mount hold STATE CACHE STORE REVISION   Keep a revision of the pinned tree
+  litze-mount unhold STATE CACHE STORE REVISION Release this workspace's hold
+  litze-mount held STATE CACHE STORE            List held revisions
+  litze-mount gc STORE [--apply] REVISION...    Preview or delete unheld drafts
 
 For reads, ORIGIN is a directory, ssh://host/absolute/path or - for offline.
 Unmount with fusermount3 -u DIR before reopening the same state.
-Only use trusted origins. The origin exposes every file you export.";
+Only use trusted origins. The origin exposes every file you export.
+Checkpoints stay held until unhold. gc only previews unless --apply.";
+
+/// The JSON report of `gc`.
+#[derive(Serialize)]
+struct Report<'a> {
+    applied: bool,
+    #[serde(flatten)]
+    collection: &'a Collection,
+}
+
+fn gc(store: &str, apply: bool, revisions: &[String]) -> Result<()> {
+    if revisions.is_empty() {
+        return Err("gc needs at least one revision".into());
+    }
+    separate(&[store])?;
+    let candidates = revisions
+        .iter()
+        .map(|id| id.parse())
+        .collect::<std::result::Result<Vec<RevisionId>, _>>()?;
+    let collection = litze_store::collect(Path::new(store), &candidates, apply)?;
+    println!(
+        "{}",
+        serde_json::to_string(&Report {
+            applied: apply,
+            collection: &collection,
+        })?
+    );
+    Ok(())
+}
 
 fn separate(paths: &[&str]) -> Result<()> {
     let mut roots = Vec::new();
@@ -178,11 +212,32 @@ pub(super) fn run(args: &[String]) -> Result<()> {
             Cache::open(Path::new(cache))?.evict(id.parse()?)?;
         }
         [cmd, state, cache, store, name] if cmd == "checkpoint" => {
-            let view = open(state, cache, "-", Some(store))?;
+            let mut view = open(state, cache, "-", Some(store))?;
             let mut store = Store::new(Disk::open(store)?);
-            let change = view.checkpoint(&store.snapshot(view.manifest().tree)?, name)?;
-            println!("{}", store.put_revision(&change)?);
+            println!("{}", view.save_checkpoint(&mut store, name)?);
         }
+        [cmd, state, cache, store, revision] if cmd == "hold" || cmd == "unhold" => {
+            let revision = revision.parse()?;
+            let mut view = open(state, cache, "-", Some(store))?;
+            let mut store = Store::new(Disk::open(store)?);
+            if cmd == "hold" {
+                view.hold(&mut store, revision)?;
+            } else {
+                view.unhold(&mut store, revision)?;
+            }
+        }
+        [cmd, state, cache, store] if cmd == "held" => {
+            let view = open(state, cache, "-", Some(store))?;
+            let store = Store::new(Disk::open(store)?);
+            let mut out = io::stdout().lock();
+            for revision in view.held(&store)? {
+                writeln!(out, "{revision}")?;
+            }
+        }
+        [cmd, store, flag, revisions @ ..] if cmd == "gc" && flag == "--apply" => {
+            return gc(store, true, revisions);
+        }
+        [cmd, store, revisions @ ..] if cmd == "gc" => return gc(store, false, revisions),
         _ => return Err(HELP.into()),
     }
     Ok(())

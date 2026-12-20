@@ -42,6 +42,10 @@ run = "cargo run --locked --quiet -p litze-store --example recover"
 description = "Measure local record writes, publication, retries and recovery"
 run = "cargo run --locked --release -p litze-store --example storage_cost"
 
+[tasks.gc-cost]
+description = "Measure local revision collection, including preview and retry"
+run = "cargo run --locked --release -p litze-store --example gc_cost"
+
 [tasks.sync-demo]
 description = "Reconcile two offline drafts and share a checked release over loopback TCP"
 run = "cargo run --locked --quiet -p litze-sync --example offline"
@@ -52,7 +56,7 @@ run = "cargo run --locked --release -p litze-sync --example sync_cost"
 
 [tasks.mount-test]
 description = "Mount two private workspaces on Linux and verify the files after reconnecting"
-run = "cargo test --locked -p litze-mount --test client kernel_mount -- --ignored --nocapture"
+run = "cargo test --locked -p litze-mount --test client kernel_mount -- --ignored --nocapture --test-threads=1"
 
 [tasks.mount-cost]
 description = "Measure local reads and writes through the Rust workspace API"

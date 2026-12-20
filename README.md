@@ -113,6 +113,13 @@ You get one release. Both drafts are still readable, and the saved check
 result belongs to the combination you chose. The [local store](docs/storage.md)
 also has tests that stop a real process during each step of the write.
 
+## Can I remove an old draft?
+
+Run `litze-mount gc STORE REVISION` to preview collection. A reviewer
+can [hold an older revision](docs/collection.md) while the author keeps
+editing. Litze also keeps every draft that a saved decision or release
+needs. Only `--apply` removes eligible drafts.
+
 ## What if both agents worked offline?
 
 Delivery and Tracing save their drafts on separate machines. When they
@@ -211,7 +218,8 @@ for those same steps. Run `mise run ci` with a container engine for the
 Linux Dagger job. Use `mise run score` on Linux to measure composition
 and retained memory. Run `mise run verification-cost` to time diagnosis
 and the steps from private edits to an accepted snapshot. Use
-`mise run storage-cost` to measure local writes and recovery. Run
+`mise run storage-cost` to measure local writes and recovery, and
+`mise run gc-cost` to measure draft collection. Run
 `mise run sync-cost` to measure a small TCP exchange on one machine.
 Use `mise run mount-cost` for the workspace API and `mise run fuse-cost`
 for reads through a pair of Linux mounts. Run `mise run delivery-test`

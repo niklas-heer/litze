@@ -1,9 +1,10 @@
 # How we’ll assess a distributed Litze
 
-**80/100 on 20 December 2026.** Sixteen experiments pass on one machine.
+**85/100 on 20 December 2026.** Seventeen experiments pass on one machine.
 Two agents can mount the same snapshot on Linux, share downloaded files
 and keep separate edits. After reconnecting, they can exchange saved
-revisions in either order. A Morrow script can choose a check from the
+revisions in either order. A reviewer can keep an older draft while the
+author removes a newer one. A Morrow script can choose a check from the
 edited paths. The same plan runs locally or over SSH, and
 a rollout can resume without rebuilding. The [in-memory score](scorecard.md) stays separate.
 
@@ -29,16 +30,32 @@ reproduction you can find.
 Treat lost work, unauthorized access, duplicate releases and accepting the
 wrong test result as release blockers regardless of the total.
 
-## Evidence for the first 80 points
+## Evidence for the first 85 points
 
 | Area | Earned | What we observed |
 | --- | ---: | --- |
 | Simulation | 15/15 | A missing directory sync in a disposable copy lost a snapshot at seed 14, step count 1. Replaying it reproduced the failure. The [model](../crates/litze-store/tests/simulation/harness.rs) checked 100,000 actions across 1,000 seeds. The [replay test](../crates/litze-store/tests/simulation/replay.rs) matched the simulator’s exact calls and lost reply against a real disk writer in a child process. |
-| Storage | 10/15 | The [disk tests](../crates/litze-store/tests/disk.rs) stopped a process at all 29 write boundaries. Every acknowledged record survived. A fresh handle rebuilt the index from the records. Garbage collection remains open. |
+| Storage | 15/15 | The [disk tests](../crates/litze-store/tests/disk.rs) stopped a process at all 29 write boundaries. Every acknowledged record survived. A fresh handle rebuilt the index from the records. A [mounted workspace](collection.md) kept an older draft through collection. |
 | Synchronization | 15/15 | The [TCP tests](../crates/litze-sync/tests/network.rs) reconnected two writers to a third store in both orders. Interrupted uploads and downloads resumed with only missing records. After a lost reply and server restart, one release remained with the original evidence and both drafts. |
 | Mounted workspaces | 15/15 | The [Linux tests](../crates/litze-mount/tests/client.rs) read the pinned version after the origin changed, retained a private edit through eviction and remount, and returned distinct errors for missing content and deletion. |
 | Morrow extensions | 10/10 | A [recorded choice](policies.md) replayed offline. Denied capabilities and exhausted budgets stopped planning and left the candidate intact. |
 | Verification and delivery | 15/15 | A local run and an SSH worker returned identical files. Stale and untrusted results failed. A [restarted rollout](delivery.md) promoted the bytes that passed. |
+
+## How we tested draft collection
+
+The [Linux mount test](../crates/litze-mount/tests/client.rs) saved
+two checkpoints of the same draft. Bob held the first and kept his
+workspace mounted offline. Alice released both holds and requested
+collection of both versions. Litze removed the newer draft. The older
+one still composed to the original order ID. Bob's private edit survived.
+After unmounting and releasing his hold, collection removed the old draft.
+
+Run `mise run mount-test` on Linux with FUSE. The
+[workspace tests](../crates/litze-mount/tests/hold.rs) also exercise
+the commands and persistence without a kernel mount. The
+[store tests](../crates/litze-store/tests/gc.rs) compare collection with
+an independent model and exercise locks across processes. The
+[local measurements](collection.md#measurements) earn no scale points.
 
 ## How we tested Morrow extensions
 

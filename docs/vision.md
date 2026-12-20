@@ -101,9 +101,9 @@ in both orders and follow files through repeated moves. They compare
 diagnosis with all 256 ways a check can behave across three changes. The
 [local store](storage.md) runs its write protocol against a simulated
 directory and a real one. The [sync tests](sync.md) reconnect offline
-writers and restart a server on one machine. The remaining
-[distributed experiments](distributed-scorecard.md) include garbage collection
-and scale tests.
+writers and restart a server on one machine. [Draft collection](collection.md)
+keeps older revisions that another workspace still holds. The remaining
+[distributed experiments](distributed-scorecard.md) measure scale.
 
 The bigger question is how much attention this saves. Give teams the same
 failure with ten concurrent changes. Measure the time to identify the

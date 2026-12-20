@@ -276,6 +276,45 @@ mod linux {
     }
 
     #[test]
+    #[ignore = "requires Linux FUSE and fusermount3"]
+    fn kernel_mount_keeps_a_reviewers_older_checkpoint_during_collection() {
+        let project = Project::new();
+        let checkpoint = |bytes: &[u8]| {
+            let mount = Mount::start(&project, "alice", "origin", "a");
+            fs::write(mount.dir.join("src/key"), bytes).unwrap();
+            mount.stop();
+            project.ok(&["checkpoint", "alice", "cache", "store", "routing"])
+        };
+        let old = checkpoint(b"order_id");
+        project.ok(&["hold", "bob", "cache", "store", old.trim()]);
+        let reviewer = Mount::start(&project, "bob", "-", "b");
+        let later = checkpoint(b"request_id");
+        for id in [&old, &later] {
+            project.ok(&["unhold", "alice", "cache", "store", id.trim()]);
+        }
+        let private = reviewer.dir.join("review");
+        fs::write(&private, "keep order_id").unwrap();
+        project.ok(&["gc", "store", "--apply", old.trim(), later.trim()]);
+        let id = old.trim().parse().unwrap();
+        {
+            let store = Store::new(Disk::open(project.0.join("store")).unwrap());
+            assert_eq!(store.rebuild().unwrap().revisions, [id]);
+            let revision = store.revision(id).unwrap();
+            let base = store.snapshot(revision.base_tree()).unwrap();
+            let candidate = compose(&base, &[revision]).unwrap();
+            assert_eq!(candidate.read("src/key"), Some(b"order_id".as_slice()));
+        }
+        assert_eq!(fs::read(&private).unwrap(), b"keep order_id");
+        reviewer.stop();
+        assert_eq!(project.ok(&["held", "bob", "cache", "store"]), old);
+        project.ok(&["unhold", "bob", "cache", "store", old.trim()]);
+        project.ok(&["gc", "store", "--apply", old.trim()]);
+        let store = Store::new(Disk::open(project.0.join("store")).unwrap());
+        assert!(store.rebuild().unwrap().revisions.is_empty(), "collected");
+        fs::remove_dir_all(&project.0).unwrap();
+    }
+
+    #[test]
     #[ignore = "requires /dev/fuse and fusermount3"]
     fn kernel_mount_preserves_pins_edits_and_offline_errors() {
         let p = Project::new();

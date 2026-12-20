@@ -21,7 +21,11 @@ compare inventories, but send no records.
 **Both peers can read every saved draft and supply releases.** Give each
 audience a dedicated store. Keep private work elsewhere. Use this prototype
 only when you trust both peers to publish. Stop other writers on both sides
-for the whole exchange. Litze takes no lock.
+for the whole exchange. The shared store lock prevents collection during
+sync. Other writers can still add records.
+
+[Workspace holds](collection.md) stay local. If one peer collects a draft
+and the other keeps it, the next exchange restores it to both stores.
 
 Install the same checkout on both machines. Make sure the remote account
 can run `litze-sync` in a noninteractive SSH session.
