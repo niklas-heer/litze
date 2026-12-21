@@ -370,7 +370,6 @@ impl TextStyleExt {
 }
 
 fn agents_section(s: &State, t: &Theme, st: &Status) -> El {
-    let overlapping = model::overlapping_agents(st);
     let mut c = col().key("agents").w_full().gap(8.0).child(
         row()
             .center_y()
@@ -390,7 +389,7 @@ fn agents_section(s: &State, t: &Theme, st: &Status) -> El {
         );
     }
     for a in &st.agents {
-        c = c.child(agent_row(s, t, a, overlapping.contains(a.name.as_str())));
+        c = c.child(agent_row(s, t, a, s.overlapping.contains(&a.name)));
     }
     if !st.overlaps.is_empty() {
         let mut warn = col()
@@ -407,7 +406,8 @@ fn agents_section(s: &State, t: &Theme, st: &Status) -> El {
                     .font(LABEL)
                     .color(t.gold_ink),
             );
-        for o in &st.overlaps {
+        const MAX_OVERLAPS: usize = 8;
+        for o in st.overlaps.iter().take(MAX_OVERLAPS) {
             warn = warn.child(
                 row()
                     .gap(8.0)
@@ -421,6 +421,29 @@ fn agents_section(s: &State, t: &Theme, st: &Status) -> El {
                     )
                     .child(spacer())
                     .child(text(o.agents.join(" · ")).font(SMALL).color(t.gold_ink)),
+            );
+        }
+        if st.overlaps.len() > MAX_OVERLAPS {
+            let more = st.overlaps.len() - MAX_OVERLAPS;
+            warn = warn.child(
+                button(
+                    t,
+                    "copy-overlaps",
+                    &format!("+{more} more · Copy all paths"),
+                    Btn::Quiet,
+                    true,
+                )
+                .on_press(|s: &mut State, tx: &mut Tx| {
+                    if let Some(st) = &s.status {
+                        tx.copy(
+                            st.overlaps
+                                .iter()
+                                .map(|o| o.path.as_str())
+                                .collect::<Vec<_>>()
+                                .join("\n"),
+                        );
+                    }
+                }),
             );
         }
         c = c.child(warn);

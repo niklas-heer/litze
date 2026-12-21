@@ -73,6 +73,9 @@ fn desktop_two_rounds() -> Result {
     assert!(state.cancel());
     assert_eq!(fs::read(dir.join("search"))?, b"initial\n");
     state.arm(Write::Apply);
+    state.diff = DiffView::Loading {
+        review: "first".into(),
+    };
     state.finish(Done {
         job: Job::Refresh,
         result: Ok(String::new()),
@@ -80,13 +83,11 @@ fn desktop_two_rounds() -> Result {
         next: None,
         status: Some(Err("busy".into())),
     });
+    assert!(matches!(state.diff, DiffView::Failed { .. }));
     assert!(state.confirm.is_none());
     state.arm(Write::Apply);
     assert!(state.confirm.is_none());
     fs::write(state.client.path().join("api/search"), "next\n")?;
-    state.diff = DiffView::Loading {
-        review: "first".into(),
-    };
     state.refresh();
     assert_eq!(state.seen(), Some(id.as_str()));
     assert_eq!(state.review().ok_or("no review")?.changed_since, ["api"]);
@@ -172,24 +173,34 @@ fn switching_reviews_while_refreshing_loads_last_choice() -> Result {
         assert!(state.seen().is_some());
     }
     state.sync = false;
-    state.select("one");
-    state.select("two");
-    state.refresh();
-    // Refresh supersedes any queued diff but must load the selected review.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while state.busy.is_some() {
-        if let Some(done) = state.worker.take() {
-            state.finish(done);
-        } else {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "worker did not finish"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(5));
+    for refresh_first in [false, true] {
+        if refresh_first {
+            state.refresh();
         }
+        state.select("one");
+        state.select("two");
+        if !refresh_first {
+            state.refresh();
+        }
+        let mut jobs = 0;
+        // A refresh and the last selected diff must each run once.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while state.busy.is_some() {
+            if let Some(done) = state.worker.take() {
+                jobs += 1;
+                state.finish(done);
+            } else {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "worker did not finish"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+        let review = state.review().ok_or("lost review")?;
+        assert_eq!(review.name, "two");
+        assert_eq!(state.seen(), Some(review.identity.as_str()));
+        assert_eq!(jobs, if refresh_first { 2 } else { 3 });
     }
-    let review = state.review().ok_or("lost review")?;
-    assert_eq!(review.name, "two");
-    assert_eq!(state.seen(), Some(review.identity.as_str()));
     Ok(())
 }

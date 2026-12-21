@@ -183,6 +183,13 @@ impl Welcome {
         probe.hint = None;
         match form::parse_path(raw, self.home.as_deref()) {
             Some(Ok(path)) if self.live => {
+                if field == Field::Session
+                    && let Some(message) = form::session_problem(&path)
+                {
+                    probe.latest.cancel();
+                    probe.hint = Some(Hint::Bad(message));
+                    return;
+                }
                 probe.latest.request(path, |path| {
                     let seen = Seen::look(&path);
                     (path, seen)
@@ -495,7 +502,7 @@ mod tests {
         let mut s = welcome();
         s.repo = TextEdit::new("/srv/my shop");
         s.repo_changed();
-        assert_eq!(s.session.text, "/srv/my shop-litze");
+        assert_eq!(s.session.text, "/srv/my-shop-litze");
         s.repo = TextEdit::new("~/shop");
         s.repo_changed();
         assert_eq!(s.session.text, "~/shop-litze");

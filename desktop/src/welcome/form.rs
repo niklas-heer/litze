@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 
 /// Agents suggested for a first session. Editable; only an example.
 pub const SUGGESTED_AGENTS: &str = "api ui shortcuts";
-/// The CLI's limit for an agent name.
+/// The CLI's limit for agent and session names.
 const MAX_NAME: usize = 64;
 /// The CLI reserves this name for review copies.
 const RESERVED: &str = "reviews";
@@ -131,10 +131,40 @@ fn percent_decode(text: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// The session folder proposed for a project: a sibling named `<project>-litze`.
+/// Keep the parent path intact, even when it contains spaces.
 pub fn propose_session(repo: &Path) -> Option<PathBuf> {
+    const SUFFIX: &str = "-litze";
     let name = repo.file_name()?.to_str()?;
-    Some(repo.with_file_name(format!("{name}-litze")))
+    let mut stem = name
+        .split(|c: char| !name_char(c))
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    stem.truncate(MAX_NAME - SUFFIX.len());
+    let stem = stem.trim_matches(['-', '_']);
+    let stem = if stem.is_empty() { "project" } else { stem };
+    Some(repo.with_file_name(format!("{stem}{SUFFIX}")))
+}
+
+fn name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '-' | '_')
+}
+
+fn valid_name(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphanumeric()) && name.chars().all(name_char)
+}
+
+pub fn session_problem(path: &Path) -> Option<String> {
+    let Some(name) = path.file_name().and_then(|part| part.to_str()) else {
+        return Some("The session needs its own folder name.".into());
+    };
+    if !valid_name(name) {
+        return Some(
+            "Start the folder name with a letter or digit. Use only A-Z, a-z, 0-9, - and _.".into(),
+        );
+    }
+    (name.len() > MAX_NAME)
+        .then(|| format!("Use at most {MAX_NAME} characters for the folder name."))
 }
 
 /// Splits agent names on spaces and commas, keeping their order.
@@ -152,10 +182,7 @@ pub fn agent_problem(names: &[String]) -> Option<String> {
     }
     let mut seen = Vec::new();
     for name in names {
-        let mut chars = name.chars();
-        let starts = chars.next().is_some_and(|c| c.is_ascii_alphanumeric());
-        let rest = chars.all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-        if !(starts && rest) {
+        if !valid_name(name) {
             return Some(format!(
                 "“{name}” must start with a letter or digit and use only letters, digits, - and _."
             ));
@@ -209,11 +236,8 @@ pub fn check_create(
         Field::Session,
         "Choose where the session folder goes.",
     )?;
-    if session.parent().is_none() || session.file_name().is_none() {
-        return Err(problem(
-            Field::Session,
-            "The session needs its own folder name.",
-        ));
+    if let Some(why) = session_problem(&session) {
+        return Err(problem(Field::Session, why));
     }
     if session.starts_with(&repo) {
         return Err(problem(
@@ -367,9 +391,38 @@ mod tests {
     fn proposes_a_sibling_session() {
         assert_eq!(
             propose_session(Path::new("/srv/my shop")),
-            Some("/srv/my shop-litze".into())
+            Some("/srv/my-shop-litze".into())
         );
         assert_eq!(propose_session(Path::new("/")), None);
+        for (project, expected) in [
+            ("_app.nheer.io", "app-nheer-io-litze"),
+            ("東京", "project-litze"),
+            ("-My_App", "My_App-litze"),
+        ] {
+            let parent = Path::new("/my projects");
+            assert_eq!(
+                propose_session(&parent.join(project)),
+                Some(parent.join(expected))
+            );
+        }
+        let long = format!("/srv/{}", "a".repeat(90));
+        assert_eq!(
+            propose_session(Path::new(&long)),
+            Some(format!("/srv/{}-litze", "a".repeat(58)).into())
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_new_session_names() {
+        for name in ["_app", "a.b", "a b", "東京", &"x".repeat(65)] {
+            let path = format!("/my projects/{name}");
+            assert!(session_problem(Path::new(&path)).is_some());
+            assert_eq!(
+                check_create("/r", &path, "api", home()).unwrap_err().field,
+                Field::Session
+            );
+        }
+        assert!(check_create("/r", "/my projects/Shop_1-v2", "api", home()).is_ok());
     }
 
     #[test]

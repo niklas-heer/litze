@@ -44,6 +44,7 @@ pub struct Notice {
 pub struct State {
     pub client: Client,
     pub status: Option<Status>,
+    overlapping: BTreeSet<String>,
     /// The last status read failed; older status, if any, stays visible but stale.
     pub status_error: Option<String>,
     pub selected: Option<String>,
@@ -70,6 +71,7 @@ impl State {
         Self {
             client,
             status: None,
+            overlapping: BTreeSet::new(),
             status_error: None,
             selected: None,
             diff: DiffView::None,
@@ -320,6 +322,10 @@ impl State {
         if status.head.as_ref() != Some(&status.commit) {
             self.confirm = None;
         }
+        self.overlapping = model::overlapping_agents(&status)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
         self.status = Some(status);
         self.status_error = None;
         if let Some(c) = self.confirm.clone()
@@ -464,16 +470,26 @@ impl State {
             Some(Ok(status)) => self.set_status(status),
             Some(Err(e)) => {
                 self.confirm = None;
+                if let DiffView::Loading { review } = &self.diff {
+                    self.diff = DiffView::Failed {
+                        review: review.clone(),
+                        error: e.clone(),
+                    };
+                }
                 self.status_error = Some(e);
             }
             None => {}
         }
         if let Some(next) = self.queued.take() {
-            // A queued diff for a review no longer selected is dropped.
+            // A successful refresh can already have started the selected diff.
             let wanted = match &next {
-                Job::Diff { review, identity } => self
-                    .review()
-                    .is_some_and(|r| &r.name == review && &r.identity == identity),
+                Job::Diff { review, identity } => {
+                    matches!(&self.diff, DiffView::Loading { review: loading } if loading == review)
+                        && self.busy.as_ref() != Some(&next)
+                        && self
+                            .review()
+                            .is_some_and(|r| &r.name == review && &r.identity == identity)
+                }
                 _ => true,
             };
             if wanted {
