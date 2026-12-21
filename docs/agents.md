@@ -202,7 +202,8 @@ the session and its journal until recovery succeeds.
 
 On `main`, `litze status --json ../search` returns version 1 with the
 session identity, base commit, current Git HEAD, edits by agent, overlaps,
-reviews, and any pending recovery. An unreadable agent or review can
+reviews, borrowed file paths and commits, and any pending recovery.
+An unreadable agent or review can
 produce a partial report with an error on that entry and exit code 1.
 
 A tool can pass the full review identity from the report to `diff`,

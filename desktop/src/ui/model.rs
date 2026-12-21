@@ -251,6 +251,7 @@ pub mod tests {
                 changed_since: vec!["api".into()],
                 changes: vec![change("src/api.rs")],
                 borrowed: 0,
+                sources: Vec::new(),
                 error: None,
             }],
             overlaps: vec![Overlap {

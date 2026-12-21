@@ -11,7 +11,8 @@ Rust toolchain. The checkout pins Rust 1.100.1 in
 [rust-toolchain.toml](../rust-toolchain.toml).
 
 The [development branch](https://github.com/niklas-heer/litze/tree/main)
-adds [Litze Desktop](desktop.md), [continued work after a commit and interrupted apply recovery](agents.md#keep-working-after-a-commit).
+adds [Litze Desktop](desktop.md), [continued work after a commit](agents.md#keep-working-after-a-commit)
+and [interrupted apply recovery](agents.md#finish-an-interrupted-apply).
 The tagged download below covers preview 1.
 
 ## Install from source
@@ -98,11 +99,14 @@ agent directories. Each agent and review gets a full copy of the project.
 
 ## Before trusting a project to Litze
 
-The [agent workflow](agents.md) covers a single checkout and a fixed
-base commit. We still need to carry active drafts across base updates,
-recover from interrupted multi-file writes and support more Git file
-types. We need tested backups and upgrades, permissions for collaborators
-and evidence from [teams using Litze every day](vision.md#would-this-save-time).
+Preview 1 keeps a session on one base commit. On `main`, you can carry
+drafts to a fresh session and finish an interrupted apply. Both workflows
+assume a single user, trusted agents and a quiet checkout during writes.
+They still need broader testing on real projects.
+
+Before a stable release, we need tested backups and upgrades, support for
+more Git file types, permissions for collaborators and evidence from
+[teams using Litze every day](vision.md#would-this-save-time).
 
 A reviewer who accepts the wrong bytes or loses an edit has found a
 release blocker, whatever the benchmark scores say.

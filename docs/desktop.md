@@ -22,7 +22,8 @@ mise run desktop-demo
 
 The demo builds and runs a search app in a temporary Git repository.
 Open the **first** review. Its files include an icon from a second
-repository. **api changed since** means the API agent already wrote
+repository. Click **1 file borrowed** to copy the original path, commit
+and destination. **api changed since** means the API agent already wrote
 another draft. The patch still shows the version that ran.
 
 1. Click **Open folder** next to the review to inspect the combined app.

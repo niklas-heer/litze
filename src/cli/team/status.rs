@@ -147,6 +147,16 @@ fn reviews(
                 saved.candidate = record.candidate.to_string();
                 saved.changes = changes(base, &frozen.result);
                 saved.borrowed = record.borrowed.len();
+                saved.sources = record
+                    .borrowed
+                    .into_iter()
+                    .map(|b| super::report::BorrowedFile {
+                        repo: b.repo,
+                        commit: b.commit,
+                        source: b.source,
+                        dest: b.dest,
+                    })
+                    .collect();
                 for a in record.agents {
                     let recorded = identity::work(&a.name, &a.revision, &a.edits);
                     let moved = live.get(&a.name).is_some_and(|now| *now != recorded);

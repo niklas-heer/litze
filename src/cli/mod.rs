@@ -31,7 +31,7 @@ const EXIT_STALE: u8 = 4;
 const USAGE: &str = "\
 Usage: litze <command>
 
-Agent workspaces (run start and apply from the Git project root):
+Agent workspaces (run start, apply, recover and advance at the Git root):
   start SESSION AGENT...           Give each agent a directory based on HEAD
   status [--json] SESSION          See each agent's edits and saved reviews
   try SESSION REVIEW AGENT...      Freeze selected edits in SESSION/reviews/REVIEW
@@ -41,7 +41,7 @@ Agent workspaces (run start and apply from the Git project root):
   diff SESSION REVIEW              Print the frozen changes as a patch
   apply SESSION REVIEW             Bring reviewed changes back without staging
   recover SESSION REVIEW           Finish an interrupted apply
-      [--identity ID]              Require this exact saved review
+      [--identity ID]              Guard diff, apply or recover by review ID
 
 Examples and JSON commands:
   demo [--json]                    Show two agents whose changes pass alone and fail together

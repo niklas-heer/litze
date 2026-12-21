@@ -69,7 +69,7 @@ pub struct Welcome {
     /// The request running now. Every action waits for it.
     pub busy: Option<Request>,
     pub recent: Vec<PathBuf>,
-    recent_file: Option<PathBuf>,
+    writer: Option<recent::Writer>,
     pub home: Option<PathBuf>,
     /// False for snapshots: no probes, no saved state.
     live: bool,
@@ -96,7 +96,7 @@ impl Welcome {
             notice: None,
             busy: None,
             recent: recent_file.as_deref().map(recent::load).unwrap_or_default(),
-            recent_file,
+            writer: recent_file.and_then(recent::Writer::start),
             home: home(),
             live,
             tx,
@@ -253,7 +253,9 @@ impl Welcome {
 
     pub fn forget(&mut self, path: &Path) {
         self.recent = recent::forget(&self.recent, path);
-        recent::save_later(self.recent_file.clone(), self.recent.clone());
+        if let Some(writer) = &self.writer {
+            writer.update(&self.recent);
+        }
     }
 
     fn start(&mut self, request: Request) {
@@ -299,8 +301,8 @@ impl Welcome {
         };
         // The session exists now, even when its window did not start.
         self.recent = recent::remember(&self.recent, &session);
-        if self.live {
-            recent::save_later(self.recent_file.clone(), self.recent.clone());
+        if let Some(writer) = &self.writer {
+            writer.update(&self.recent);
         }
         let name = form::tilde(&session, self.home.as_deref());
         let created = matches!(outcome.request, Request::Create { .. });

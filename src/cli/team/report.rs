@@ -44,6 +44,8 @@ pub struct Review {
     pub changed_since: Vec<String>,
     pub changes: Vec<Change>,
     pub borrowed: usize,
+    #[serde(default)]
+    pub sources: Vec<BorrowedFile>,
     pub error: Option<String>,
 }
 
@@ -51,4 +53,13 @@ pub struct Review {
 pub struct Overlap {
     pub path: String,
     pub agents: Vec<String>,
+}
+
+/// A file copied from another repository when the review was frozen.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BorrowedFile {
+    pub repo: String,
+    pub commit: String,
+    pub source: String,
+    pub dest: String,
 }

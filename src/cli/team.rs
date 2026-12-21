@@ -86,7 +86,7 @@ usage:
   litze status [--json] SESSION
   litze advance SESSION NEXT [--after REVIEW]...
   litze try SESSION REVIEW AGENT... [--from REPO SOURCE DEST]...
-  litze diff SESSION REVIEW
+  litze diff SESSION REVIEW [--identity ID]
   litze apply SESSION REVIEW [--identity ID]
   litze recover SESSION REVIEW [--identity ID]";
 

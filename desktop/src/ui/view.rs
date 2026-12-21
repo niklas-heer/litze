@@ -910,11 +910,34 @@ fn detail(s: &State, t: &Theme) -> El {
         });
     }
     if r.borrowed > 0 {
-        chips = chips.child(chip(
+        let mut badge = chip(
             format!("{} borrowed", model::files(r.borrowed)),
             t.ink_2,
             t.paper_2,
-        ));
+        );
+        if !r.sources.is_empty() {
+            let provenance = r
+                .sources
+                .iter()
+                .map(|b| format!("{} ← {} @ {} / {}", b.dest, b.repo, b.commit, b.source))
+                .collect::<Vec<_>>()
+                .join("\n");
+            badge = badge
+                .key("borrowed")
+                .role("button")
+                .label("Copy source paths and commits")
+                .focusable(true)
+                .cursor(Cursor::Pointer)
+                .help(format!("Click to copy\n{provenance}"))
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    tx.copy(provenance.clone());
+                    s.notice = Some(Notice {
+                        ok: true,
+                        text: "Copied source paths and commits.".into(),
+                    });
+                });
+        }
+        chips = chips.child(badge);
     }
     let narrow = s.width < NARROW;
     let dir = s

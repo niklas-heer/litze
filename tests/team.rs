@@ -773,6 +773,14 @@ fn edits_to_the_recorded_source_of_a_borrowed_file_are_refused() -> TestResult {
             "copy",
         ],
     )?;
+    let status: serde_json::Value =
+        serde_json::from_str(&f.ok(&f.repo, &["status", "--json", f.sess()])?)?;
+    let borrowed = status
+        .pointer("/reviews/0/sources/0")
+        .ok_or("lost source")?;
+    assert_eq!(borrowed.get("source"), Some(&serde_json::json!("a.txt")));
+    assert_eq!(borrowed.get("dest"), Some(&serde_json::json!("copy")));
+    assert_eq!(borrowed.get("commit"), status.get("commit"));
     let record = f.session.join(".litze/reviews/first/review.json");
     let mut json: serde_json::Value = serde_json::from_slice(&fs::read(&record)?)?;
     let source = json

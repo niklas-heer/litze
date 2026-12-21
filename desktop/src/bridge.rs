@@ -8,7 +8,7 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-const USAGE: &str = "Usage: litze-desktop [SESSION] [--snap PNG]\n       litze-desktop start SESSION AGENT...\nRun start from the Git project root. Set LITZE_BIN to choose the litze executable.";
+const USAGE: &str = "Usage: litze-desktop [SESSION] [--snap PNG]\n       litze-desktop start SESSION AGENT...\n       litze-desktop --version\nRun start from the Git project root. Set LITZE_BIN to choose the litze executable.";
 
 #[derive(Clone, Debug)]
 pub struct Client {

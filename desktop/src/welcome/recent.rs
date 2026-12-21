@@ -84,12 +84,41 @@ pub fn save(file: &Path, list: &[PathBuf]) -> std::io::Result<()> {
     result
 }
 
-/// Saves off the UI thread; the window keeps its own copy, so nothing waits for this.
-pub fn save_later(file: Option<PathBuf>, list: Vec<PathBuf>) {
-    let Some(file) = file else { return };
-    let _ = std::thread::Builder::new()
-        .name("litze-recent".into())
-        .spawn(move || save(&file, &list));
+/// Keep writes in UI order so a slow save cannot undo a later Forget.
+pub struct Writer {
+    tx: Option<std::sync::mpsc::Sender<Vec<PathBuf>>>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Writer {
+    pub fn start(file: PathBuf) -> Option<Self> {
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<PathBuf>>();
+        let handle = std::thread::Builder::new()
+            .name("litze-recent".into())
+            .spawn(move || {
+                while let Ok(list) = rx.recv() {
+                    let _ = save(&file, &list);
+                }
+            })
+            .ok()?;
+        Some(Self {
+            tx: Some(tx),
+            handle: Some(handle),
+        })
+    }
+    pub fn update(&self, list: &[PathBuf]) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(list.to_vec());
+        }
+    }
+}
+impl Drop for Writer {
+    fn drop(&mut self) {
+        self.tx.take();
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -117,6 +146,17 @@ mod tests {
     fn reads_only_absolute_unique_lines() {
         assert_eq!(parse("/a b\nrel\n\n/a b\n/c\n"), [p("/a b"), p("/c")]);
         assert_eq!(parse(&render(&[p("/x y"), p("/bad\nline")])), [p("/x y")]);
+    }
+
+    #[test]
+    fn fast_forget_survives_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(FILE);
+        let writer = Writer::start(file.clone()).unwrap();
+        writer.update(&[p("/a"), p("/b")]);
+        writer.update(&[p("/b")]);
+        drop(writer);
+        assert_eq!(load(&file), [p("/b")]);
     }
 
     #[test]
