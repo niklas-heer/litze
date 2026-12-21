@@ -49,7 +49,7 @@ use std::path::{Path, PathBuf};
 
 use litze::{
     BlobId, Candidate, CandidateId, Change, ComposeError, Conflict, Edit, RevisionId, Snapshot,
-    TreeId, compose,
+    TreeId, compose_text,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -364,7 +364,7 @@ fn try_review(session: &Path, review: &str, rest: &[&str]) -> io::Result<()> {
     let saved = save_review(&session, review, &base, &inputs, &composed)?;
 
     println!("review {review}");
-    println!("review identity {saved}");
+    println!("review identity {}", saved.identity);
     println!("candidate {}", composed.candidate);
     for (name, revision) in &composed.revisions {
         println!("agent {name} revision {revision}");
@@ -374,6 +374,9 @@ fn try_review(session: &Path, review: &str, rest: &[&str]) -> io::Result<()> {
             "from {}:{} at {} as {}",
             item.repo, item.source, item.commit, item.dest
         );
+    }
+    for path in saved.combined_paths() {
+        println!("combined text edits in {path}");
     }
     println!("{} changed path(s):", composed.result.len());
     print_edits(&base, &composed.result);
@@ -422,7 +425,7 @@ fn save_review(
     base: &Tree,
     inputs: &Inputs,
     composed: &Composed,
-) -> io::Result<Digest> {
+) -> io::Result<ReviewRecord> {
     let tree = checked_tree(base, &composed.result)?;
     let records = session.meta().join(REVIEWS);
     fs::create_dir_all(&records)?;
@@ -451,7 +454,7 @@ fn save_review(
         let _ = fs::rename(&copy, stage.path().join("copy"));
         return Err(err);
     }
-    Ok(record.identity)
+    Ok(record)
 }
 
 fn review_record(
@@ -648,7 +651,7 @@ fn compose_inputs(base: &Tree, snapshot: &Snapshot, inputs: &Inputs) -> io::Resu
         changes.push(change_of(snapshot, BORROWED, &borrowed)?);
     }
     changes.sort_by(|a, b| a.name().cmp(b.name()));
-    let candidate = match compose(snapshot, &changes) {
+    let candidate = match compose_text(snapshot, &changes) {
         Ok(candidate) => candidate,
         Err(ComposeError::Conflicts(conflicts)) => return Err(conflict_error(&conflicts)),
         Err(err) => return Err(invalid(format!("cannot compose: {err}"))),
@@ -943,6 +946,24 @@ struct ReviewRecord {
     result: BTreeMap<String, EditRecord>,
     /// CLI identity of every field above, including modes and provenance.
     identity: Digest,
+}
+
+impl ReviewRecord {
+    /// A clean whole-file composition preserves each input edit exactly.
+    /// A difference means at least two drafts contributed distinct text.
+    /// Derive this from verified records so later drafts cannot change it.
+    fn combined_paths(&self) -> BTreeSet<&str> {
+        if self.agents.len() < 2 {
+            return BTreeSet::new();
+        }
+        self.agents
+            .iter()
+            .flat_map(|agent| &agent.edits)
+            .filter_map(|(path, edit)| {
+                (self.result.get(path) != Some(edit)).then_some(path.as_str())
+            })
+            .collect()
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -1612,7 +1633,7 @@ mod tests {
         let composed = compose_inputs(&base, &snapshot, &inputs)?;
         let saved = save_review(&session, "r1", &base, &inputs, &composed)?;
         let frozen = load_review(&session, &base, &snapshot, "r1")?;
-        assert_eq!(frozen.record.identity, saved);
+        assert_eq!(frozen.record.identity, saved.identity);
         assert_eq!(frozen.record.session, session.record.identity);
 
         let file = session.meta().join(REVIEWS).join("r1").join(REVIEW_FILE);

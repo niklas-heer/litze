@@ -204,3 +204,47 @@ fn switching_reviews_while_refreshing_loads_last_choice() -> Result {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "requires LITZE_BIN from mise run desktop-check"]
+fn desktop_combines_fields_and_confirms_the_frozen_result() -> Result {
+    let tmp = tempfile::tempdir()?;
+    let dir = repo(tmp.path(), "app")?;
+    fs::write(dir.join("search"), "limit: 0, icon: false\n")?;
+    git(&dir, &["commit", "-qam", "settings"])?;
+    let session = crate::bridge::prepare(
+        Some(&dir),
+        &tmp.path().join("team"),
+        &["api".into(), "ui".into()],
+    )?;
+    fs::write(session.join("api/search"), "limit: 2, icon: false\n")?;
+    fs::write(session.join("ui/search"), "limit: 3, icon: true\n")?;
+    let mut state = State::new(Client::new(session.clone())?);
+    state.sync = true;
+    state.initialize();
+    state.toggle_agent("api");
+    state.toggle_agent("ui");
+    state.name = TextEdit::new("first");
+    state.freeze();
+    assert!(state.seen().is_none());
+    assert!(!session.join("reviews/first").exists());
+    fs::write(session.join("ui/search"), "limit: 0, icon: true\n")?;
+    state.refresh();
+    state.freeze();
+    let review = state.review().ok_or("no review")?;
+    assert_eq!(review.combined, ["search"]);
+    assert_eq!(state.seen(), Some(review.identity.as_str()));
+    assert!(
+        state
+            .client
+            .diff("first", &review.identity)?
+            .contains("+limit: 2, icon: true")
+    );
+    fs::write(session.join("api/search"), "limit: 9, icon: false\n")?;
+    state.refresh();
+    state.arm(Write::Apply);
+    state.confirm();
+    assert_eq!(fs::read(dir.join("search"))?, b"limit: 2, icon: true\n");
+    assert_eq!(git(&dir, &["diff", "--cached", "--name-only"])?, "");
+    Ok(())
+}

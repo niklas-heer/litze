@@ -947,6 +947,22 @@ fn detail(s: &State, t: &Theme) -> El {
             chip(a.clone(), t.blue, t.blue_bg)
         });
     }
+    if let Some(first) = r.combined.first() {
+        let label = if r.combined.len() == 1 && first.len() <= 28 {
+            format!("Merged {first}")
+        } else {
+            format!("Merged {}", model::files(r.combined.len()))
+        };
+        chips = chips.child(chip(label, t.blue, t.blue_bg).help(format!(
+                "Combined text edits from multiple agents in\n{}",
+                r.combined
+                    .iter()
+                    .take(8)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            )));
+    }
     if r.borrowed > 0 {
         let mut badge = chip(
             format!("{} borrowed", model::files(r.borrowed)),

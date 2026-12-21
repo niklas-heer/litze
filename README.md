@@ -78,6 +78,23 @@ the response format again while you look at the first version.
 Run `litze status ../search` again. The review now marks the API draft
 as `(changed since)` so you can see exactly who moved on.
 
+## When two agents edit the same line
+
+On `main`, the [search example](examples/agents.rs) starts with
+`limit: 0, icon: false` in `src/main.rs`. The API agent sets the limit
+to two results. The UI agent enables the icon. Litze reports the shared
+file and combines both edits when you freeze the review.
+
+```diff
+-const VIEW: panel::View = panel::View { limit: 0, icon: false };
++const VIEW: panel::View = panel::View { limit: 2, icon: true };
+```
+
+If both agents choose different limits, Litze stops. You can
+[inspect each draft](docs/agents.md#combine-edits-on-the-same-line)
+and ask one agent to revise it. To run this version of the demo, use
+the build and example commands above from `main` instead of the tag.
+
 ## Check one letter in a live draft
 
 On `main`, run `litze diff ../search --agent shortcuts --edits`.
@@ -151,6 +168,11 @@ before moving on.
 4. **Check and accept.** A candidate’s ID includes its base, selected
    revisions and conflict decisions. `accept()` returns the tested snapshot
    only if at least one check ran and every check passed.
+
+On `main`, use `compose_text` to combine independent text edits like
+the workspace commands do. When it merges text, the candidate ID also
+covers the merged output. The original `compose`, explicit decisions,
+JSON composition and store releases retain their whole-file rules.
 
 In German, a *Litze* (LIT-suh) is a flexible wire made of fine strands.
 You can follow each strand through the braid. Litze keeps each contributor’s

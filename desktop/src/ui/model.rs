@@ -250,6 +250,7 @@ pub mod tests {
                 revisions: Default::default(),
                 changed_since: vec!["api".into()],
                 changes: vec![change("src/api.rs")],
+                combined: Vec::new(),
                 borrowed: 0,
                 sources: Vec::new(),
                 error: None,

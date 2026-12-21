@@ -146,6 +146,11 @@ fn reviews(
                 saved.identity = record.identity.to_string();
                 saved.candidate = record.candidate.to_string();
                 saved.changes = changes(base, &frozen.result);
+                saved.combined = record
+                    .combined_paths()
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect();
                 saved.borrowed = record.borrowed.len();
                 saved.sources = record
                     .borrowed
@@ -221,7 +226,7 @@ fn print(out: &mut impl Write, report: &Status) -> io::Result<()> {
     } else {
         writeln!(
             out,
-            "overlapping paths (try reports a conflict where the edits differ):"
+            "overlapping paths (try combines independent text edits):"
         )?;
         for entry in &report.overlaps {
             writeln!(out, "  {}: {}", entry.path, entry.agents.join(", "))?;
@@ -261,6 +266,9 @@ fn print(out: &mut impl Write, report: &Status) -> io::Result<()> {
                 r.changes.len(),
                 labels.join(" ")
             )?;
+            for path in &r.combined {
+                writeln!(out, "    combined text edits in {path}")?;
+            }
         }
     }
     Ok(())

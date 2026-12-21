@@ -914,6 +914,13 @@ fn inspect_live_and_frozen_edits_on_one_line() -> TestResult {
     );
     let patch = f.ok(&f.repo, &["diff", f.sess(), "--agent", "api"])?;
     assert!(patch.contains("diff --git a/search.rs b/search.rs"));
+    let report = f.try_review("together", &["ui", "api"])?;
+    assert!(report.contains("combined text edits in search.rs"));
+    assert_eq!(
+        read(&f.session, "reviews/together/search.rs")?,
+        new.replace("query", "term")
+    );
+    write(&f.agent("ui"), "search.rs", &old.replace("10", "30"))?;
     let err = f.fails(&f.repo, &["try", f.sess(), "both", "api", "ui"])?;
     assert!(err.contains("edit/edit on search.rs") && err.contains("--edits"));
     assert!(!f.session.join("reviews/both").exists());
@@ -1046,5 +1053,89 @@ fn diff_rejects_bad_requests_before_printing_edits() -> TestResult {
         let out = f.litze(&f.repo, &args)?;
         assert!(!out.status.success() && out.stdout.is_empty(), "{args:?}");
     }
+    Ok(())
+}
+
+#[test]
+fn shared_line_freezes_each_contribution_and_applies_only_the_review() -> TestResult {
+    use serde_json::{Value, json};
+    let f = Fixture::new()?;
+    let base = "view(limit: 0, icon: false, key: 'F')\n";
+    let merged = "view(limit: 2, icon: true, key: 'K')\n";
+    write(&f.repo, "view", base)?;
+    f.commit(&f.repo, "add settings")?;
+    f.start(&["api", "ui", "keys"])?;
+    let index = f.git(&f.repo, &["ls-files", "--stage"])?;
+    for (agent, old, new) in [
+        ("api", "0", "2"),
+        ("ui", "false", "true"),
+        ("keys", "F", "K"),
+    ] {
+        write(&f.agent(agent), "view", &base.replace(old, new))?;
+        write(&f.agent(agent), "a.txt", "same change\n")?;
+    }
+    f.try_review("first", &["api", "ui", "keys"])?;
+    f.try_review("second", &["keys", "ui", "api"])?;
+    write(&f.agent("api"), "view", "later\n")?;
+    let status: Value = serde_json::from_str(&f.ok(&f.repo, &["status", "--json", f.sess()])?)?;
+    assert_eq!(
+        status.pointer("/reviews/0/combined"),
+        Some(&json!(["view"]))
+    );
+    assert_eq!(
+        status.pointer("/reviews/0/changed_since"),
+        Some(&json!(["api"]))
+    );
+    assert_eq!(
+        status
+            .pointer("/reviews/0/candidate")
+            .ok_or("no candidate")?,
+        status
+            .pointer("/reviews/1/candidate")
+            .ok_or("no candidate")?
+    );
+    let id = status
+        .pointer("/reviews/0/identity")
+        .and_then(Value::as_str)
+        .ok_or("no identity")?;
+    let diff = f.ok(&f.repo, &["diff", f.sess(), "first", "--identity", id])?;
+    assert!(diff.contains(&format!("+{merged}")));
+    assert_eq!(read(&f.session, "reviews/first/view")?, merged);
+    write(&f.repo, "view", "my edit\n")?;
+    f.fails(&f.repo, &["apply", f.sess(), "first"])?;
+    assert_eq!(read(&f.repo, "a.txt")?, "one\ntwo\nthree\n");
+    write(&f.repo, "view", base)?;
+    f.ok(&f.repo, &["apply", f.sess(), "first", "--identity", id])?;
+    assert_eq!(read(&f.repo, "view")?, merged);
+    assert_eq!(read(&f.agent("api"), "view")?, "later\n");
+    assert_eq!(f.git(&f.repo, &["ls-files", "--stage"])?, index);
+    Ok(())
+}
+
+#[test]
+fn incompatible_edits_do_not_claim_review_names_or_alter_inputs() -> TestResult {
+    let f = Fixture::new()?;
+    fs::write(f.repo.join("data"), b"one\0two")?;
+    write(&f.repo, "timeout", "timeout = 1000\n")?;
+    f.commit(&f.repo, "binary and numeric inputs")?;
+    f.start(&["left", "right"])?;
+    for (path, a, b) in [
+        ("data", "ONE\0two", "one\0TWO"),
+        ("timeout", "timeout = 2000\n", "timeout = 1005\n"),
+        ("new", "one", "two"),
+        ("a.txt", "Xone\ntwo\nthree\n", "Yone\ntwo\nthree\n"),
+    ] {
+        write(&f.agent("left"), path, a)?;
+        write(&f.agent("right"), path, b)?;
+        let error = f.fails(&f.repo, &["try", f.sess(), "first", "left", "right"])?;
+        assert!(error.contains(path));
+        assert_eq!(read(&f.agent("left"), path)?, a);
+        assert_eq!(read(&f.agent("right"), path)?, b);
+        assert!(!f.session.join("reviews/first").exists());
+        assert!(!f.session.join(".litze/reviews/first").exists());
+        write(&f.agent("right"), path, a)?;
+    }
+    f.try_review("first", &["left", "right"])?;
+    assert_eq!(read(&f.repo, "data")?, "one\0two");
     Ok(())
 }

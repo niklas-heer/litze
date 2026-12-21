@@ -14,7 +14,8 @@
 //! and no global or system Git configuration.
 //!
 //! The story: agents `api`, `ui` and `shortcuts` each edit their own copy of
-//! the app. The `first` review takes `api` and `ui` plus the design system's
+//! the app. `api` and `ui` also change different values on the same line of
+//! `src/main.rs`: `api` sets the result limit and `ui` turns on the icon. The `first` review takes `api` and `ui` plus the design system's
 //! search icon, builds and runs the result, and is applied while `shortcuts`
 //! stays out and `api` has already moved on to a newer draft. The example
 //! then checks that the app received exactly the reviewed bytes, that its Git
@@ -32,39 +33,52 @@ const MAIN_RS: &str = r#"mod keys;
 mod panel;
 mod search;
 
-const NOTES: [&str; 4] = [
+const VIEW: panel::View = panel::View { limit: 0, icon: false };
+
+const NOTES: [&str; 5] = [
     "Release checklist",
     "Search design notes",
     "Team lunch",
     "Research search ranking",
+    "Search shortcut ideas",
 ];
 
 fn main() {
     let query = std::env::args().nth(1).unwrap_or_default();
-    let hits = search::find(&NOTES, &query);
-    print!("{}", panel::render(&query, &hits));
+    let hits = search::find(&NOTES, &query, VIEW.limit);
+    print!("{}", panel::render(&query, &hits, VIEW.icon));
     if let Some(hint) = keys::hint() {
         println!("{hint}");
     }
 }
 "#;
 
-const SEARCH_BASE: &str = r"pub fn find<'a>(_notes: &[&'a str], _query: &str) -> Vec<&'a str> {
+/// The line in `src/main.rs` that both `api` and `ui` change.
+const VIEW_BASE: &str = "const VIEW: panel::View = panel::View { limit: 0, icon: false };";
+/// `api` shows the two best matches.
+const VIEW_API: &str = "const VIEW: panel::View = panel::View { limit: 2, icon: false };";
+/// `ui` turns on the design system's search icon.
+const VIEW_UI: &str = "const VIEW: panel::View = panel::View { limit: 0, icon: true };";
+/// The reviewed line holds both values.
+const VIEW_REVIEWED: &str = "const VIEW: panel::View = panel::View { limit: 2, icon: true };";
+
+const SEARCH_BASE: &str = r"pub fn find<'a>(_notes: &[&'a str], _query: &str, _limit: usize) -> Vec<&'a str> {
     Vec::new()
 }
 ";
 
-const SEARCH_FIRST: &str = r"pub fn find<'a>(notes: &[&'a str], query: &str) -> Vec<&'a str> {
+const SEARCH_FIRST: &str = r"pub fn find<'a>(notes: &[&'a str], query: &str, limit: usize) -> Vec<&'a str> {
     let query = query.to_lowercase();
     notes
         .iter()
         .copied()
         .filter(|note| note.to_lowercase().contains(&query))
+        .take(limit)
         .collect()
 }
 ";
 
-const SEARCH_NEXT: &str = r"pub fn find<'a>(notes: &[&'a str], query: &str) -> Vec<&'a str> {
+const SEARCH_NEXT: &str = r"pub fn find<'a>(notes: &[&'a str], query: &str, limit: usize) -> Vec<&'a str> {
     let query = query.to_lowercase();
     let mut hits: Vec<&'a str> = notes
         .iter()
@@ -72,23 +86,38 @@ const SEARCH_NEXT: &str = r"pub fn find<'a>(notes: &[&'a str], query: &str) -> V
         .filter(|note| note.to_lowercase().contains(&query))
         .collect();
     hits.sort_by_key(|note| !note.to_lowercase().starts_with(&query));
+    hits.truncate(limit);
     hits
 }
 ";
 
-const PANEL_BASE: &str = r#"pub fn render(query: &str, _hits: &[&str]) -> String {
+const PANEL_BASE: &str = r#"pub struct View {
+    pub limit: usize,
+    pub icon: bool,
+}
+
+pub fn render(query: &str, _hits: &[&str], _icon: bool) -> String {
     format!("Search for {query:?} is not available yet\n")
 }
 "#;
 
 const PANEL_UI: &str = r#"const ICON: &str = include_str!("../assets/search.svg");
 
-pub fn render(query: &str, hits: &[&str]) -> String {
-    let title = ICON
-        .split_once("<title>")
-        .and_then(|(_, rest)| rest.split_once("</title>"))
-        .map_or("?", |(title, _)| title);
-    let mut out = format!("[{title} icon] {} result(s) for {query:?}\n", hits.len());
+pub struct View {
+    pub limit: usize,
+    pub icon: bool,
+}
+
+pub fn render(query: &str, hits: &[&str], icon: bool) -> String {
+    let mut out = String::new();
+    if icon {
+        let title = ICON
+            .split_once("<title>")
+            .and_then(|(_, rest)| rest.split_once("</title>"))
+            .map_or("?", |(title, _)| title);
+        out.push_str(&format!("[{title} icon] "));
+    }
+    out.push_str(&format!("{} result(s) for {query:?}\n", hits.len()));
     for hit in hits {
         out.push_str("  - ");
         out.push_str(hit);
@@ -120,7 +149,8 @@ const EXPECTED_RUN: &str = "[Magnifier icon] 2 result(s) for \"search\"
 Press Ctrl+F to search
 ";
 
-const EXPECTED_STATUS: &str = " M src/panel.rs
+const EXPECTED_STATUS: &str = " M src/main.rs
+ M src/panel.rs
  M src/search.rs
 ?? assets/
 ";
@@ -172,9 +202,13 @@ fn conduct_review(demo: &Demo, app: &Path, session: &Path) -> Result<(), String>
 
     say("Each agent edits its own copy:");
     write(&session.join("api/src/search.rs"), SEARCH_FIRST)?;
+    write(&session.join("api/src/main.rs"), &main_with(VIEW_API))?;
     println!("  api        src/search.rs  case-insensitive matching");
+    println!("             src/main.rs    limit: 2 (show the two best matches)");
     write(&session.join("ui/src/panel.rs"), PANEL_UI)?;
+    write(&session.join("ui/src/main.rs"), &main_with(VIEW_UI))?;
     println!("  ui         src/panel.rs   result list with the search icon");
+    println!("             src/main.rs    icon: true (on the same line as api's limit)");
     write(&session.join("shortcuts/src/keys.rs"), KEYS_SHORTCUTS)?;
     println!("  shortcuts  src/keys.rs    Ctrl+K hint (not ready for review)");
     println!();
@@ -186,7 +220,8 @@ fn conduct_review(demo: &Demo, app: &Path, session: &Path) -> Result<(), String>
         &["diff", "../search", "--agent", "shortcuts", "--edits"],
     )?;
 
-    say("Review api and ui together with the design system's icon:");
+    say("Review api and ui together with the design system's icon.");
+    say("Both changed the VIEW line in src/main.rs; the review keeps both values.");
     demo.litze(
         app,
         &[
@@ -202,6 +237,11 @@ fn conduct_review(demo: &Demo, app: &Path, session: &Path) -> Result<(), String>
         ],
     )?;
 
+    expect_file(
+        &session.join("reviews/first/src/main.rs"),
+        &main_with(VIEW_REVIEWED),
+        "combined VIEW line",
+    )?;
     run_review(demo, session, app)?;
 
     say("api moves on to a newer draft after the freeze:");
@@ -237,7 +277,11 @@ fn bring_back(demo: &Demo, app: &Path, session: &Path, index_before: &str) -> Re
     expect_file(&app.join("src/panel.rs"), PANEL_UI, "reviewed ui panel")?;
     expect_file(&app.join("assets/search.svg"), ICON, "design-system icon")?;
     expect_file(&app.join("src/keys.rs"), KEYS_BASE, "untouched keys")?;
-    expect_file(&app.join("src/main.rs"), MAIN_RS, "untouched main")?;
+    expect_file(
+        &app.join("src/main.rs"),
+        &main_with(VIEW_REVIEWED),
+        "reviewed VIEW line from api and ui",
+    )?;
     expect_file(
         &session.join("api/src/search.rs"),
         SEARCH_NEXT,
@@ -261,6 +305,7 @@ fn bring_back(demo: &Demo, app: &Path, session: &Path, index_before: &str) -> Re
     println!("Checked:");
     println!("  src/search.rs holds api's reviewed draft, not the newer one");
     println!("  src/panel.rs and assets/search.svg match the review");
+    println!("  src/main.rs holds api's limit and ui's icon on one line: {VIEW_REVIEWED}");
     println!("  src/keys.rs is untouched; the Ctrl+K work waits in ../search/shortcuts");
     println!("  the Git index is unchanged; nothing was staged or committed");
     say(
@@ -271,6 +316,7 @@ fn bring_back(demo: &Demo, app: &Path, session: &Path, index_before: &str) -> Re
         &[
             "add",
             "--",
+            "src/main.rs",
             "src/search.rs",
             "src/panel.rs",
             "assets/search.svg",
@@ -302,6 +348,13 @@ fn bring_back(demo: &Demo, app: &Path, session: &Path, index_before: &str) -> Re
         PANEL_UI,
         "committed UI",
     )?;
+    for agent in ["api", "ui", "shortcuts"] {
+        expect_file(
+            &next.join(agent).join("src/main.rs"),
+            &main_with(VIEW_REVIEWED),
+            "committed VIEW line",
+        )?;
+    }
     expect_file(
         &session.join("reviews/first/src/search.rs"),
         SEARCH_FIRST,
@@ -474,6 +527,11 @@ fn litze_binary() -> Result<PathBuf, String> {
             binary.display()
         ))
     }
+}
+
+/// `src/main.rs` with its VIEW line replaced by `view`.
+fn main_with(view: &str) -> String {
+    MAIN_RS.replacen(VIEW_BASE, view, 1)
 }
 
 fn say(text: &str) {

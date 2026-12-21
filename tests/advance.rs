@@ -673,3 +673,200 @@ fn two_reviews_one_partial_commit_and_newly_ignored_addition() -> TestResult {
     }
     Ok(())
 }
+
+/// A fixture whose `cfg.txt` holds two independent settings on one line.
+fn shared_fixture() -> Result<Fixture, Box<dyn Error>> {
+    let f = Fixture::new()?;
+    write(&f.repo, "cfg.txt", "x=1 y=2\n")?;
+    f.commit("settings")?;
+    Ok(f)
+}
+
+/// The combined result of a1 changing `x` and a2 changing `y` in one line,
+/// frozen as `review` and committed, plus a2's change to `b.txt` left
+/// uncommitted as a partial commit.
+fn land_shared(f: &Fixture, session: &Path, review: &str) -> TestResult {
+    write(&session.join("a1"), "cfg.txt", "x=2 y=2\n")?;
+    write(&session.join("a2"), "cfg.txt", "x=1 y=3\n")?;
+    write(&session.join("a2"), "b.txt", "alpha\nBETA\n")?;
+    f.ok(&["try", path_str(session)?, review, "a1", "a2"])?;
+    f.ok(&["apply", path_str(session)?, review])?;
+    assert_eq!(read(&f.repo, "cfg.txt")?, "x=2 y=3\n", "try combines");
+    f.git(&["add", "cfg.txt"])?;
+    f.git(&["commit", "-qm", review])?;
+    f.git(&["checkout", "--", "b.txt"])?;
+    Ok(())
+}
+
+#[test]
+fn shared_frozen_result_keeps_each_agents_later_draft() -> TestResult {
+    let f = shared_fixture()?;
+    let s1 = f.start("s1", &["a1", "a2"])?;
+    land_shared(&f, &s1, "r1")?;
+    // a1 changes x again after the review; a2 stops.
+    write(&s1.join("a1"), "cfg.txt", "x=4 y=2\n")?;
+
+    // Without --after, the old base is the ancestor: a1 and HEAD both
+    // changed x, differently. a2's frozen y already matches HEAD.
+    let s2 = f.session("s2");
+    let err = f.refused(&s1, &s2, None)?;
+    assert_contains(&err, &["agent a1: cfg.txt", "nothing was created"]);
+    assert!(!err.contains("agent a2"), "{err}");
+
+    let out = f.advance(&s1, &s2, Some("r1"))?;
+    assert_contains(
+        &out,
+        &[
+            "after review r1",
+            "agent a1: 1 carried path(s)",
+            "combined with independent changes at HEAD: cfg.txt",
+            "agent a2: 1 carried path(s)",
+        ],
+    );
+    let (n1, n2) = (s2.join("a1"), s2.join("a2"));
+    assert_eq!(read(&n1, "cfg.txt")?, "x=4 y=3\n", "later x, committed y");
+    assert_eq!(read(&n2, "cfg.txt")?, "x=2 y=3\n", "a2 sees HEAD");
+    assert_eq!(
+        read(&n2, "b.txt")?,
+        "alpha\nBETA\n",
+        "uncommitted path kept"
+    );
+    let status = f.ok(&["status", path_str(&s2)?])?;
+    assert_contains(&agent_status(&status, "a1"), &["modified cfg.txt"]);
+    assert_contains(&agent_status(&status, "a2"), &["modified b.txt"]);
+    assert!(!agent_status(&status, "a2").contains("cfg.txt"), "{status}");
+    Ok(())
+}
+
+#[test]
+fn shared_frozen_result_carries_reverts_and_unchanged_agents() -> TestResult {
+    let f = shared_fixture()?;
+    let s1 = f.start("s1", &["a1", "a2"])?;
+    land_shared(&f, &s1, "r1")?;
+    // a1 deliberately reverts its x; a2 keeps its frozen draft.
+    write(&s1.join("a1"), "cfg.txt", "x=1 y=2\n")?;
+
+    let s2 = f.session("s2");
+    f.advance(&s1, &s2, Some("r1"))?;
+    assert_eq!(read(&s2.join("a1"), "cfg.txt")?, "x=1 y=3\n", "revert kept");
+    assert_eq!(read(&s2.join("a2"), "cfg.txt")?, "x=2 y=3\n");
+    Ok(())
+}
+
+#[test]
+fn shared_frozen_result_refuses_later_overlap_without_writing() -> TestResult {
+    let f = shared_fixture()?;
+    let s1 = f.start("s1", &["a1", "a2"])?;
+    land_shared(&f, &s1, "r1")?;
+    // a1 now changes y, which a2 changed and HEAD holds.
+    write(&s1.join("a1"), "cfg.txt", "x=2 y=5\n")?;
+    let err = f.refused(&s1, &f.session("s2"), Some("r1"))?;
+    assert_contains(&err, &["agent a1: cfg.txt", "nothing was created"]);
+    assert!(!err.contains("agent a2"), "{err}");
+    Ok(())
+}
+
+#[test]
+fn shared_frozen_history_advances_across_cycles() -> TestResult {
+    let f = shared_fixture()?;
+    let s1 = f.start("s1", &["a1", "a2"])?;
+    land_shared(&f, &s1, "r1")?;
+    write(&s1.join("a1"), "cfg.txt", "x=4 y=2\n")?;
+    let s2 = f.session("s2");
+    f.advance(&s1, &s2, Some("r1"))?;
+
+    // Cycle 2: both agents change cfg.txt again and land it combined.
+    write(&s2.join("a2"), "cfg.txt", "x=2 y=6\n")?;
+    f.land(&s2, "r2", &["a1", "a2"])?;
+    assert_eq!(read(&f.repo, "cfg.txt")?, "x=4 y=6\n");
+    write(&s2.join("a1"), "cfg.txt", "x=7 y=3\n")?;
+
+    let s3 = f.session("s3");
+    f.advance(&s2, &s3, Some("r2"))?;
+    assert_eq!(read(&s3.join("a1"), "cfg.txt")?, "x=7 y=6\n");
+    assert_eq!(read(&s3.join("a2"), "cfg.txt")?, "x=4 y=6\n");
+    for (session, review) in [(&s1, "r1"), (&s2, "r2")] {
+        f.ok(&["diff", path_str(session)?, review])?;
+    }
+    Ok(())
+}
+
+#[test]
+fn ambiguous_frozen_ancestors_are_refused() -> TestResult {
+    let f = shared_fixture()?;
+    let s1 = f.start("s1", &["a1", "a2"])?;
+    land_shared(&f, &s1, "r1")?;
+    // a1 alone later freezes HEAD's line: both reviews' results match HEAD,
+    // but a1's frozen versions differ.
+    write(&s1.join("a1"), "cfg.txt", "x=2 y=3\n")?;
+    f.ok(&["try", path_str(&s1)?, "r2", "a1"])?;
+    let next = f.session("next");
+    let err = f.fails_in(
+        &f.repo,
+        &[
+            "advance",
+            path_str(&s1)?,
+            path_str(&next)?,
+            "--after",
+            "r1",
+            "--after",
+            "r2",
+        ],
+    )?;
+    assert_contains(&err, &["ambiguous", "cfg.txt"]);
+    assert!(!next.exists(), "nothing was created");
+    // Each review alone is unambiguous.
+    f.advance(&s1, &next, Some("r2"))?;
+    assert_eq!(read(&next.join("a1"), "cfg.txt")?, "x=2 y=3\n");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn independent_head_changes_combine_with_live_text() -> TestResult {
+    let f = Fixture::new()?;
+    write(&f.repo, "bin.dat", "head\0middle\0tail\n")?;
+    f.commit("binary")?;
+    let s1 = f.start("s1", &["a1", "a2"])?;
+    let (a1, a2) = (s1.join("a1"), s1.join("a2"));
+    write(&a1, "a.txt", "ONE\ntwo\nthree\n")?;
+    write(&a2, "bin.dat", "HEAD\0middle\0tail\n")?;
+
+    // HEAD changes another line and the mode of a.txt, and the other end of
+    // the binary file.
+    write(&f.repo, "a.txt", "one\ntwo\nTHREE\n")?;
+    set_executable(&f.repo.join("a.txt"), true)?;
+    write(&f.repo, "bin.dat", "head\0middle\0TAIL\n")?;
+    f.commit("upstream")?;
+
+    // Binary bytes never combine.
+    let s2 = f.session("s2");
+    let err = f.refused(&s1, &s2, None)?;
+    assert_contains(
+        &err,
+        &["agent a2: bin.dat: the agent and HEAD both changed it"],
+    );
+    assert!(!err.contains("agent a1"), "{err}");
+
+    write(&a2, "bin.dat", "head\0middle\0tail\n")?;
+    let out = f.advance(&s1, &s2, None)?;
+    assert_contains(
+        &out,
+        &[
+            "agent a1: 1 carried path(s)",
+            "combined with independent changes at HEAD: a.txt",
+        ],
+    );
+    let n1 = s2.join("a1");
+    assert_eq!(read(&n1, "a.txt")?, "ONE\ntwo\nTHREE\n");
+    assert!(is_executable(&n1.join("a.txt"))?, "HEAD's mode is kept");
+
+    // Overlapping changes to the same line still conflict.
+    write(&a1, "a.txt", "one\ntwo\nthr33\n")?;
+    let err = f.refused(&s1, &f.session("s3"), None)?;
+    assert_contains(
+        &err,
+        &["agent a1: a.txt: the agent and HEAD both changed it"],
+    );
+    Ok(())
+}

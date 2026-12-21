@@ -11,7 +11,8 @@ Rust toolchain. The checkout pins Rust 1.100.1 in
 [rust-toolchain.toml](../rust-toolchain.toml).
 
 The [development branch](https://github.com/niklas-heer/litze/tree/main)
-adds [Litze Desktop](desktop.md), [continued work after a commit](agents.md#keep-working-after-a-commit)
+adds [Litze Desktop](desktop.md), [same-line merges](agents.md#combine-edits-on-the-same-line),
+[continued work after a commit](agents.md#keep-working-after-a-commit)
 and [interrupted apply recovery](agents.md#finish-an-interrupted-apply).
 The tagged download below covers preview 1.
 

@@ -21,6 +21,9 @@ mise run desktop-demo
 ```
 
 The demo builds and runs a search app in a temporary Git repository.
+Look for **Merged src/main.rs**. Both agents edited the same line.
+The highlighted changes show the API agent’s limit of two results
+and the UI agent’s choice to display the icon.
 Open the **first** review. Its files include an icon from a second
 repository. Click **1 file borrowed** to copy the original path, commit
 and destination. **api changed since** means the API agent already wrote
@@ -58,8 +61,10 @@ files at HEAD. Your local edits stay in your checkout.
 
 Use **Copy path** on an agent to point your coding tool at its directory.
 You start the agents yourself. Choose **Refresh** or press F5 to rescan.
-Two agents editing one path get an overlap warning. If they disagree,
-Litze asks you to resolve the difference before saving the review.
+An overlap warning means two agents edited the same path. Freeze the
+review to [combine independent edits](agents.md#combine-edits-on-the-same-line).
+If both change the same setting differently, Litze stops before saving.
+Ask one agent to revise the setting or select just one of them.
 
 Pause the agents you picked until the review appears. Then let them keep
 editing while you run your usual build and tests in the review folder.

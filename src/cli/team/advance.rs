@@ -2,18 +2,23 @@
 //! `HEAD` in a fresh session.
 //!
 //! The original session and checkout are only read. For each agent and each
-//! path it touched, the new workspace file follows a three-way rule over the
-//! whole file:
+//! path it touched, Litze compares three versions.
 //!
 //! - ancestor: the old session base, or with `--after REVIEW` the agent's own
-//!   frozen edit for paths committed as reviewed;
+//!   frozen edit for paths committed as reviewed. Where `HEAD` holds the
+//!   frozen result of a path that several agents combined, each contributing
+//!   agent's own frozen version is its ancestor, although it differs from
+//!   `HEAD`;
 //! - ours: the agent's live workspace;
 //! - theirs: the file at the new `HEAD`.
 //!
 //! Equal sides converge, a side equal to the ancestor yields to the other,
-//! and bytes and executable bit are settled separately when both exist.
-//! Anything else is a conflict. Every conflict, shape and case problem is
-//! reported, naming each agent and path, before the destination is created.
+//! and bytes and executable bit are settled separately when all three exist.
+//! When both sides changed the bytes of a UTF-8 text file present on all
+//! three sides, [`litze::text::combine`] may join the independent changes;
+//! it refuses overlapping ones. Anything else is a conflict. Every conflict,
+//! shape and case problem is reported, naming each agent and path, before
+//! the destination is created.
 //! After writing, each new workspace is scanned again so that work hidden by a
 //! newly ignored path is refused instead of silently dropped.
 
@@ -32,6 +37,8 @@ struct Plan<'a> {
     agent: &'a str,
     /// Edits against the new `HEAD`.
     delta: Edits,
+    /// Paths whose live text joined independent changes at `HEAD`.
+    combined: Vec<String>,
 }
 
 /// Runs `litze advance SESSION NEXT [--after REVIEW]` from the repository
@@ -66,8 +73,18 @@ pub(super) fn run(session: &Path, next: &Path, after: &[&str]) -> io::Result<()>
     for review in after {
         let frozen = load_review(&old, &base, &snapshot, review)?;
         for (agent, edits) in frozen_ancestors(&old, &frozen, review, &commit, &head, &base)? {
-            // Every included edit agrees with HEAD, even for overlapping reviews.
-            ancestors.entry(agent).or_default().extend(edits);
+            let known = ancestors.entry(agent).or_default();
+            for (path, edit) in edits {
+                // HEAD holds every included result, so overlapping reviews
+                // agree unless an agent froze two versions of one path.
+                if known.get(&path).is_some_and(|seen| *seen != edit) {
+                    return Err(invalid(format!(
+                        "--after {}: the reviews hold different frozen versions of {path} for one agent, so its ancestor is ambiguous. Advance after one of them",
+                        after.join(", --after ")
+                    )));
+                }
+                known.insert(path, edit);
+            }
         }
     }
     drop(snapshot);
@@ -131,6 +148,11 @@ fn destination(target: &Path, repo: &Path, old: &Path) -> io::Result<PathBuf> {
 
 /// Count only paths that actually landed. A partial commit leaves the
 /// remaining paths on their original base. Reject any third version.
+///
+/// A path landed for an agent when `HEAD` holds either the agent's own
+/// frozen version or the review's frozen result there. The second covers a
+/// file that several agents changed and the review combined: each agent's
+/// frozen version stays its ancestor, so only its later edits are carried.
 fn frozen_ancestors(
     old: &Session,
     frozen: &super::Frozen,
@@ -157,7 +179,15 @@ fn frozen_ancestors(
     let mut ancestors = BTreeMap::new();
     for agent in &frozen.record.agents {
         let mut edits = old.load_edits(&agent.edits)?;
-        edits.retain(|path, edit| head.get(path) == edit.as_ref());
+        edits.retain(|path, edit| {
+            let landed = head.get(path);
+            landed == edit.as_ref()
+                || (landed != base.get(path)
+                    && frozen
+                        .result
+                        .get(path)
+                        .is_some_and(|result| landed == result.as_ref()))
+        });
         ancestors.insert(agent.name.clone(), edits);
     }
     Ok(ancestors)
@@ -201,7 +231,11 @@ fn plan<'a>(
             }
         };
         match rebase(base, head, &live, frozen) {
-            Ok(delta) => plans.push(Plan { agent, delta }),
+            Ok((delta, combined)) => plans.push(Plan {
+                agent,
+                delta,
+                combined,
+            }),
             Err(lines) => problems.extend(
                 lines
                     .into_iter()
@@ -218,9 +252,16 @@ fn plan<'a>(
     )))
 }
 
-/// One agent's edits against `head`, or a line per problem.
-fn rebase(base: &Tree, head: &Tree, live: &Edits, frozen: &Edits) -> Result<Edits, Vec<String>> {
+/// One agent's edits against `head` and the paths whose text was combined,
+/// or a line per problem.
+fn rebase(
+    base: &Tree,
+    head: &Tree,
+    live: &Edits,
+    frozen: &Edits,
+) -> Result<(Edits, Vec<String>), Vec<String>> {
     let mut merged = Edits::new();
+    let mut combined = Vec::new();
     let mut problems = Vec::new();
     for path in live
         .keys()
@@ -231,8 +272,12 @@ fn rebase(base: &Tree, head: &Tree, live: &Edits, frozen: &Edits) -> Result<Edit
         let ours = live.get(path).map_or(base.get(path), Option::as_ref);
         let theirs = head.get(path);
         match merge(ancestor, ours, theirs) {
-            Ok(state) => {
+            Ok(Merged::Side(state)) => {
                 merged.insert(path.clone(), state);
+            }
+            Ok(Merged::Combined(file)) => {
+                combined.push(path.clone());
+                merged.insert(path.clone(), Some(file));
             }
             Err(reason) => problems.push(format!("{path}: {reason}")),
         }
@@ -241,36 +286,53 @@ fn rebase(base: &Tree, head: &Tree, live: &Edits, frozen: &Edits) -> Result<Edit
         return Err(problems);
     }
     merged.retain(|path, file| head.get(path) != file.as_ref());
+    // A combination that only reproduced HEAD carries nothing.
+    combined.retain(|path| merged.contains_key(path));
     if merged.is_empty() {
-        return Ok(merged);
+        return Ok((merged, combined));
     }
     let tree = apply_edits(head, &merged);
     check_layout(head, &tree).map_err(|err| vec![err.to_string()])?;
-    agent_edits(head, &tree).map_err(|err| vec![err.to_string()])
+    let delta = agent_edits(head, &tree).map_err(|err| vec![err.to_string()])?;
+    Ok((delta, combined))
 }
 
-/// The three-way rule over whole files. Bytes and mode are settled
-/// separately when all three sides exist.
+/// How [`merge`] settled one path.
+#[derive(Debug, PartialEq, Eq)]
+enum Merged {
+    /// One side's whole file, bytes and mode settled separately.
+    Side(Option<File>),
+    /// The agent's and `HEAD`'s independent text changes joined.
+    Combined(File),
+}
+
+/// Three-way comparison of one path. Bytes and mode are settled
+/// separately when all three sides exist; only then may independent text
+/// changes combine.
 fn merge(
     ancestor: Option<&File>,
     ours: Option<&File>,
     theirs: Option<&File>,
-) -> Result<Option<File>, &'static str> {
+) -> Result<Merged, &'static str> {
     if let Some(side) = pick(&ancestor, &ours, &theirs) {
-        return Ok(side.cloned());
+        return Ok(Merged::Side(side.cloned()));
     }
     match (ancestor, ours, theirs) {
         (Some(ancestor), Some(ours), Some(theirs)) => {
-            match (
-                pick(&ancestor.bytes, &ours.bytes, &theirs.bytes),
-                pick(&ancestor.executable, &ours.executable, &theirs.executable),
-            ) {
-                (Some(bytes), Some(executable)) => Ok(Some(File {
+            let Some(executable) =
+                pick(&ancestor.executable, &ours.executable, &theirs.executable).copied()
+            else {
+                return Err("the agent and HEAD both changed its mode, differently");
+            };
+            if let Some(bytes) = pick(&ancestor.bytes, &ours.bytes, &theirs.bytes) {
+                return Ok(Merged::Side(Some(File {
                     bytes: bytes.clone(),
-                    executable: *executable,
-                })),
-                _ => Err("the agent and HEAD both changed it, differently"),
+                    executable,
+                })));
             }
+            litze::text::combine(&ancestor.bytes, &[&ours.bytes, &theirs.bytes])
+                .map(|bytes| Merged::Combined(File { bytes, executable }))
+                .ok_or("the agent and HEAD both changed it, differently")
         }
         (Some(_), None, _) => Err("the agent deleted it, HEAD changed it"),
         (Some(_), _, None) => Err("the agent changed it, HEAD deleted it"),
@@ -365,6 +427,12 @@ fn report(
             root.join(plan.agent).display()
         );
         print_edits(head, &plan.delta);
+        if !plan.combined.is_empty() {
+            println!(
+                "  combined with independent changes at HEAD: {}",
+                plan.combined.join(", ")
+            );
+        }
     }
     println!("reviews: {}", root.join(REVIEWS).display());
     println!(

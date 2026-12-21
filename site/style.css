@@ -388,6 +388,12 @@ nav a:hover {
 .c-borrow {
   --c: var(--ink-2);
 }
+.c-base {
+  --c: var(--rule);
+}
+.is-clash {
+  --c: var(--fail);
+}
 .agent-list {
   display: grid;
   gap: 12px;
@@ -437,8 +443,13 @@ nav a:hover {
 .pick-head b {
   font: 700 15px/1.2 var(--mono);
 }
-.pick-head code {
+.pick-head .paths {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
   margin-left: auto;
+}
+.pick-head code {
   font-size: 13px;
   color: var(--ink-2);
 }
@@ -500,6 +511,10 @@ nav a:hover {
   border-style: solid;
   border-color: var(--ink);
   background: var(--paper);
+}
+.clash-switch[aria-pressed="true"] {
+  border-color: var(--fail);
+  background: var(--fail-bg);
 }
 .borrow-path {
   display: block;
@@ -563,6 +578,11 @@ nav a:hover {
   border: 1.5px dashed var(--ink-2);
   color: var(--ink-2);
 }
+.state.is-clash {
+  border: 1.5px solid var(--fail);
+  background: var(--fail);
+  color: #fff;
+}
 .state.is-frozen {
   border: 1.5px solid var(--ink);
   background: var(--ink);
@@ -599,6 +619,27 @@ nav a:hover {
   border-top: 1px solid var(--rule);
   border-right: 1px solid var(--rule);
   border-bottom: 1px solid var(--rule);
+}
+.files.in li.c-both {
+  border-left-width: 0;
+  padding-left: 17px;
+  background:
+    linear-gradient(var(--red) 0 50%, var(--gold) 50%) left / 5px 100% no-repeat,
+    var(--paper);
+}
+.files.in li.is-clash {
+  background: var(--fail-bg);
+  border-left-width: 5px;
+  padding-left: 12px;
+}
+.files li .paths {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+.count {
+  text-transform: none;
+  letter-spacing: 0;
 }
 .files.in li.c-borrow {
   border-left-style: dashed;
@@ -683,6 +724,128 @@ nav a:hover {
   line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.cli-out {
+  border-top: 1px solid #34352f;
+  color: #ffb4a3;
+}
+
+/* The line both agents edit */
+.shared {
+  margin-top: 22px;
+  padding: 14px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--paper);
+}
+.shared.is-clash {
+  border-color: var(--fail);
+}
+.shared .list-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin-top: 0;
+}
+.shared .list-title code {
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--ink);
+}
+.tag {
+  padding: 3px 8px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+.line-rows {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+}
+.line-row {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--ink);
+  color: #f1ecdc;
+}
+.line-row code {
+  display: block;
+  padding-left: 2ch;
+  text-indent: -2ch;
+  font-size: 13px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+.line-row .who {
+  display: inline-block;
+  margin-bottom: 2px;
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: var(--c);
+  color: var(--ink);
+  font: 700 12px/1.4 var(--mono);
+}
+.tok {
+  white-space: nowrap;
+}
+mark.tok {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--c);
+  color: var(--ink);
+  font-weight: 700;
+}
+mark.tok.clash {
+  outline: 2px dashed #ffb4a3;
+  outline-offset: 1px;
+}
+.origins {
+  display: grid;
+  gap: 4px;
+  margin-top: 10px;
+}
+.origins li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  padding-left: 12px;
+  border-left: 4px solid var(--c, var(--rule));
+  font-size: 14px;
+}
+.origins li span {
+  color: var(--ink-2);
+}
+.origins li.is-clash span {
+  color: var(--fail);
+  font-weight: 600;
+}
+.shared-note {
+  margin-top: 10px;
+  font-size: 14px;
+  color: var(--ink-2);
+}
+.shared-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  margin-top: 12px;
+  font-size: 14px;
+}
+.ghost.small {
+  min-height: 40px;
+  padding: 4px 16px;
+  font-size: 14px;
+}
+.ghost.small[hidden] {
+  display: none;
 }
 
 /* Reproduce */
@@ -930,7 +1093,7 @@ footer {
     justify-self: start;
   }
   .actions .button,
-  .ghost {
+  .actions .ghost {
     flex: 1 1 auto;
     justify-content: center;
   }

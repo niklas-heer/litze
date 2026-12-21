@@ -20,7 +20,9 @@ cargo build --locked --bin litze
 cargo run --locked --example agents
 ```
 
-To use the commands below, [install the CLI](release.md#install-from-source).
+For the latest workspace commands, run `cargo install --locked --path .`
+from `main`. The [tagged preview](release.md#install-from-source) has
+the original workflow and stops when two drafts disagree on a file.
 Try a small project you trust on Linux or macOS. Save a backup first.
 This is a local preview. Git keeps your history.
 
@@ -118,8 +120,7 @@ a binary summary and no text edits.
 
 Litze compares the saved bytes. Repeated text can have several valid
 alignments, and large rewrites can return a wider replacement to bound
-the work. You can compare two drafts on the same line this way. Different
-versions of the same file still need you to resolve the conflict.
+the work.
 
 ## Run two drafts together
 
@@ -143,9 +144,44 @@ Litze doesn’t execute project code for you. Read the diff and check that
 you trust the edits before running a build.
 
 Both agents can resume as soon as `try` finishes. The review stays on the
-versions you captured. If two edits disagree on a file, Litze reports
-the conflict. Ask one agent to revise its draft or leave that agent out.
-A review name is single use. Use another name for your next attempt.
+versions you captured. Give each saved review a new name.
+
+## Combine edits on the same line
+
+On `main`, the [search example](../examples/agents.rs) gives both agents
+a reason to edit line 5 of `src/main.rs`. The API agent limits the number
+of results. The UI agent turns on the magnifying glass.
+
+| Version | Settings on that line |
+| --- | --- |
+| Starting commit | `limit: 0, icon: false` |
+| API draft | `limit: 2, icon: false` |
+| UI draft | `limit: 0, icon: true` |
+| Saved review | `limit: 2, icon: true` |
+
+`litze status` flags the shared path. When you select both agents,
+`litze try` compares each draft with the starting commit and combines
+the separate edits. It prints `combined text edits in src/main.rs`.
+Run `litze diff ../search first --edits` to see the replacements.
+Test the review to make sure the app actually displays two results
+and the icon. The example borrows the icon as shown below.
+
+If the UI agent also sets the limit to `3`, Litze reports an
+`edit/edit` conflict and saves nothing. Inspect each draft with
+`litze diff ../search --agent NAME --edits`. Revise one draft or leave
+an agent out, then retry with the same review name.
+
+You can inspect a single changed character. When combining edits, Litze
+treats a word or number as a unit. Suppose a timeout starts at `1000`.
+One agent changes it to `2000`, another to `1005`. Even though they
+edited different digits, Litze asks you to choose. It never invents
+`2005` for that timeout.
+
+Identical edits count once. Distinct insertions at the same position, incompatible
+changes to binary files, different additions at a new path and a deletion
+against an edit still need your decision. Repeated text or large rewrites
+can also make the boundaries unclear. The checkout must still match
+the base at every affected path before `apply` writes anything.
 
 ## Bring in a file from another repository
 
@@ -228,10 +264,16 @@ files and the original base for the rest. At least one path must match
 each named review. Litze refuses a third version on any of its paths.
 For unrelated updates to Git, leave out `--after`.
 
-Litze compares whole files. If Git and an agent changed the same file
-differently, the error names the agent and path. Compare the two versions,
-settle the change in the agent’s directory and retry. A failed comparison
-leaves the old session and your checkout intact.
+For a committed file that combined two drafts, Litze measures each
+agent’s later edits against its own frozen draft. Suppose the API agent
+has since raised the limit to `5`. Its new directory has `limit: 5`
+and keeps the committed `icon: true`. The UI agent starts with the
+committed settings.
+
+If Git and an agent changed separate text, Litze can carry both changes
+forward. When they conflict, the error names the agent and path. Settle
+the change in the agent’s directory and retry. A failed comparison leaves
+the old session and your checkout intact.
 
 ## Finish an interrupted apply
 
@@ -247,15 +289,18 @@ litze recover ../search first
 Recovery completes the remaining paths. It refuses to overwrite a file
 that differs from both its original and reviewed versions. Save any
 intervening edits separately before you resolve that difference. Keep
-the session and its journal until recovery succeeds.
+the session and its journal until recovery succeeds. Use the same build
+of Litze throughout. It replays the saved edits to verify the result,
+and a build with different merge rules can refuse an older review.
 
 ## Read session status from a tool
 
 On `main`, `litze status --json ../search` returns version 1 with the
 session identity, base commit, current Git HEAD, edits by agent, overlaps,
 reviews, borrowed file paths and commits, and any pending recovery.
-An unreadable agent or review can
-produce a partial report with an error on that entry and exit code 1.
+Each review’s `combined` array lists paths where Litze combined distinct
+text edits. An unreadable agent or review can produce a partial report
+with an error on that entry and exit code 1.
 
 A tool can pass the full review identity from the report to `diff`,
 `apply` or `recover` with `--identity ID`. Set `LITZE_SESSION_ID` to the

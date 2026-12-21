@@ -43,6 +43,9 @@ pub struct Review {
     pub revisions: std::collections::BTreeMap<String, String>,
     pub changed_since: Vec<String>,
     pub changes: Vec<Change>,
+    /// Paths where the frozen review combined distinct text edits.
+    #[serde(default)]
+    pub combined: Vec<String>,
     pub borrowed: usize,
     #[serde(default)]
     pub sources: Vec<BorrowedFile>,

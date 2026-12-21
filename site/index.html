@@ -108,8 +108,10 @@
             once. <b>api</b> writes the query endpoint in
             <code>src/search.rs</code>, <b>ui</b> builds the results panel in
             <code>src/panel.rs</code> and <b>shortcuts</b> binds the keys in
-            <code>src/keys.rs</code>. While the shortcut is unfinished, you want to run
-            the endpoint and the panel together.
+            <code>src/keys.rs</code>. api and ui also share one line in
+            <code>src/main.rs</code>: api sets the result limit and ui turns on
+            the icon. While the shortcut is unfinished, you want to run the
+            endpoint and the panel together.
           </p>
           <p>
             Git worktrees keep edits apart. You still have to remember
@@ -150,7 +152,7 @@
               <ul class="agent-list" id="agent-list">
                 <li class="agent c-api" data-agent="api">
                   <button type="button" class="pick" aria-pressed="true" aria-describedby="draft-api">
-                    <span class="pick-head"><span class="box" aria-hidden="true"></span><b>api</b><code>src/search.rs</code></span>
+                    <span class="pick-head"><span class="box" aria-hidden="true"></span><b>api</b><span class="paths"><code>src/search.rs</code><code>src/main.rs</code></span></span>
                   </button>
                   <div class="draft">
                     <span class="pips" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i></span>
@@ -160,7 +162,7 @@
                 </li>
                 <li class="agent c-ui" data-agent="ui">
                   <button type="button" class="pick" aria-pressed="true" aria-describedby="draft-ui">
-                    <span class="pick-head"><span class="box" aria-hidden="true"></span><b>ui</b><code>src/panel.rs</code></span>
+                    <span class="pick-head"><span class="box" aria-hidden="true"></span><b>ui</b><span class="paths"><code>src/panel.rs</code><code>src/main.rs</code></span></span>
                   </button>
                   <div class="draft">
                     <span class="pips" aria-hidden="true"><i class="on"></i><i></i><i></i></span>
@@ -170,7 +172,7 @@
                 </li>
                 <li class="agent c-keys" data-agent="shortcuts">
                   <button type="button" class="pick" aria-pressed="false" aria-describedby="draft-shortcuts">
-                    <span class="pick-head"><span class="box" aria-hidden="true"></span><b>shortcuts</b><code>src/keys.rs</code></span>
+                    <span class="pick-head"><span class="box" aria-hidden="true"></span><b>shortcuts</b><span class="paths"><code>src/keys.rs</code></span></span>
                   </button>
                   <div class="draft">
                     <span class="pips" aria-hidden="true"><i class="on"></i><i></i><i></i></span>
@@ -183,6 +185,11 @@
               <button type="button" class="borrow" id="borrow" aria-pressed="false">
                 <span class="pick-head"><span class="box" aria-hidden="true"></span><b>Borrow an icon</b></span>
                 <span class="borrow-path"><code>../design-system</code> <code>icons/search.svg</code> <span aria-hidden="true">→</span><span class="visually-hidden">as</span> <code>assets/search.svg</code></span>
+              </button>
+
+              <button type="button" class="borrow clash-switch" id="clash" aria-pressed="false" aria-describedby="clash-path">
+                <span class="pick-head"><span class="box" aria-hidden="true"></span><b>ui also changes the limit</b></span>
+                <span class="borrow-path" id="clash-path">ui sets <code>limit: 3</code> on the line where api sets <code>limit: 2</code></span>
               </button>
 
               <div class="actions">
@@ -200,14 +207,38 @@
               <div class="cli">
                 <p class="cli-label" id="cmd-label">Run from your project’s Git root</p>
                 <pre id="try-cmd"><code>litze try ../search first api ui</code></pre>
+                <pre class="cli-out" id="try-out" hidden></pre>
               </div>
 
-              <h4 class="list-title" id="in-title">Would enter first</h4>
+              <h4 class="list-title"><span id="in-title">Would enter first</span> <span class="count" id="in-count">· 3 files</span></h4>
               <ul class="files in" id="in-list" aria-labelledby="in-title">
                 <li class="c-api"><code>src/search.rs</code><span>api, draft 2</span></li>
+                <li class="c-both"><code>src/main.rs</code><span>api and ui, one line</span></li>
                 <li class="c-ui"><code>src/panel.rs</code><span>ui, draft 1</span></li>
               </ul>
               <p class="files-note">All other files come from the original commit.</p>
+
+              <div class="shared" id="shared" aria-labelledby="shared-title">
+                <h4 class="list-title" id="shared-title">
+                  <span>Line 5 of <code>src/main.rs</code></span>
+                  <span class="tag">Available on main</span>
+                </h4>
+                <div class="line-rows" id="line-rows">
+                  <p class="line-row"><code>const VIEW: panel::View = panel::View { <mark class="tok c-api">limit: 2</mark>, <mark class="tok c-ui">icon: true</mark> };</code></p>
+                </div>
+                <ul class="origins" id="origins">
+                  <li class="c-api"><code>limit: 2</code><span>from api</span></li>
+                  <li class="c-ui"><code>icon: true</code><span>from ui</span></li>
+                </ul>
+                <p class="shared-note" id="shared-note">
+                  The two agents changed different values, so Litze keeps both.
+                  If both agents make the same edit, Litze keeps it once.
+                </p>
+                <div class="shared-actions">
+                  <button type="button" class="ghost small" id="resolve" hidden>Drop ui’s limit change</button>
+                  <a class="text-link" href="/docs/agents/#combine-edits-on-the-same-line">How one-line edits combine <span aria-hidden="true">→</span></a>
+                </div>
+              </div>
 
               <h4 class="list-title" id="out-title">Stays private</h4>
               <ul class="files out" id="out-list" aria-labelledby="out-title">
@@ -232,8 +263,9 @@
               <h3>Run it yourself</h3>
               <p>
                 <a href="/docs/agents/#try-it-in-a-temporary-project">Run the example in two temporary repositories</a>
-                or try these commands in your project. Start at its Git root with Litze
-                <a href="/docs/release/#install-from-source">built from source</a>.
+                or try these commands in your project. For same-line merges,
+                <a href="/docs/agents/#try-it-in-a-temporary-project">build Litze from <code>main</code></a>.
+                Run the commands at your project’s Git root.
                 Let agents save their edits before capture. Review the diff before applying. Read
                 <a href="/docs/agents/">working with agents</a> for what each
                 command checks and where it stops.
@@ -297,7 +329,7 @@ litze diff ../search first
               <li><b>Agent sessions.</b> Give each agent a plain copy of HEAD, list what every agent changed and freeze the ones you pick as a named review.</li>
               <li><b>Borrowed files.</b> Add a file from another local repository to a review. Litze records where it came from and stops depending on that repository.</li>
               <li><b>Apply what you tested.</b> Write the frozen files into your checkout when the affected files still match HEAD. Staging and commits stay yours.</li>
-              <li><b>Conflicts you decide.</b> When two drafts disagree on a file, Litze reports it instead of choosing a side.</li>
+              <li><b>Conflicts you decide.</b> Preview 1 reports a conflict when two drafts disagree on a file. On <code>main</code>, Litze can combine edits to separate fields on the same line. It flags competing values for you to resolve.</li>
               <li><b>Rust library.</b> Fork snapshots, freeze revisions and combine the ones you pick, all in memory.</li>
             </ul>
           </article>

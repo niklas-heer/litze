@@ -51,7 +51,9 @@ local repository at a specific commit. You get a copy, with no automatic
 updates from the other project.
 
 On the development branch, [Litze Desktop](desktop.md) shows the
-directories, overlapping paths and the saved patch together. Once
+directories, overlapping paths and the saved patch together. Two agents
+can [edit the same line](agents.md#combine-edits-on-the-same-line) and
+keep both changes when they touch separate parts of it. Once
 you commit a review, carry each agent’s remaining work into a fresh
 session. The original directories stay available.
 
