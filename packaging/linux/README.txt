@@ -1,7 +1,9 @@
 Litze @VERSION@ for Linux x86_64
 
 Use Git and a graphical desktop with Vulkan, Wayland or X11, fontconfig
-and xkbcommon. The published build requires glibc 2.35 or newer.
+and xkbcommon. X11 sessions also need libxkbcommon-x11 (the
+libxkbcommon-x11-0 package on Debian and Ubuntu). The published build
+requires glibc 2.35 or newer.
 
 Keep the two programs side by side. The desktop app
 finds the command-line tool next to itself.

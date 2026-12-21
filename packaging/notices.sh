@@ -16,7 +16,13 @@
 # notices from the locked Rune checkout, and fails if any expected file is
 # missing so a Rune update cannot silently drop them.
 #
-# Set CARGO_ABOUT to a cargo-about 0.9.2 binary to skip `mise exec`.
+# Part 4 lists where to get the source of every MPL-2.0 crate. The script
+# derives the list from `cargo metadata --locked` for both graphs, checks it
+# against cargo-about's output, and fails if such a crate comes from a source
+# other than crates.io or a pinned Git revision.
+#
+# Set CARGO_ABOUT to a cargo-about 0.9.2 binary to skip `mise exec`. The
+# script uses jq from PATH, or runs jq through mise if it is missing.
 set -euo pipefail
 
 cargo_about_version=0.9.2
@@ -49,6 +55,14 @@ else
 fi
 got=$("${cargo_about[@]}" --version) || die "cannot run cargo-about"
 [ "$got" = "cargo-about $cargo_about_version" ] || die "expected cargo-about $cargo_about_version, got '$got'"
+
+if command -v jq >/dev/null; then
+	jq=(jq)
+else
+	command -v mise >/dev/null || die "jq is not installed (or install mise)"
+	jq=(mise exec jq@1.7.1 -- jq)
+fi
+"${jq[@]}" --version >/dev/null || die "cannot run jq"
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/litze-notices.XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -96,6 +110,71 @@ awk '/^## [0-9]+\. Chromium Windows Cursor Bitmaps/{p=1} p&&/^---$/{exit} p' \
 	"$rune_root/$rune_notices" >"$work/cursors.md"
 grep -q 'Copyright 2015 The Chromium Authors' "$work/cursors.md" || die "Chromium cursor notice not found in Rune's $rune_notices"
 
+# MPL-2.0 crates: walk the normal (non-dev, non-build) dependencies of each
+# package for the targets in about.toml, like cargo-about does, and keep every
+# crate whose license mentions MPL.
+targets=$(sed -n 's/^targets = \[\(.*\)\]$/\1/p' "$config" | tr -d '" ' | tr ',' ' ')
+[ -n "$targets" ] || die "no targets in $config"
+platforms=()
+for t in $targets; do
+	platforms+=(--filter-platform "$t")
+done
+cat >"$work/mpl.jq" <<'JQ'
+(.resolve.nodes
+  | map({key: .id, value: [.deps[] | select(any(.dep_kinds[]; .kind == null)) | .pkg]})
+  | from_entries) as $graph
+| (.packages | map({key: .id, value: .}) | from_entries) as $pkgs
+| {seen: {}, todo: [.resolve.root // empty]}
+| until(.todo | length == 0;
+    .todo[0] as $id
+    | .todo |= .[1:]
+    | if .seen[$id] then . else .seen[$id] = true | .todo += $graph[$id] end)
+| .seen | keys[] | $pkgs[.]
+| select((.license // "") | test("MPL"))
+| [.name, .version, .license, (.source // "none"), (.repository // "")]
+| @tsv
+JQ
+: >"$work/mpl.tsv"
+for manifest in "$source_dir/Cargo.toml" "$source_dir/desktop/Cargo.toml"; do
+	cargo metadata --locked --format-version 1 "${platforms[@]}" --manifest-path "$manifest" \
+		>"$work/graph.json" || die "cargo metadata failed for $manifest"
+	"${jq[@]}" -e '.resolve.root != null' "$work/graph.json" >/dev/null || die "no root package in $manifest"
+	"${jq[@]}" -r -f "$work/mpl.jq" "$work/graph.json" >>"$work/mpl.tsv" || die "cannot list MPL crates for $manifest"
+done
+sort -u -o "$work/mpl.tsv" "$work/mpl.tsv"
+[ -s "$work/mpl.tsv" ] || die "found no MPL-2.0 crates; review Part 4 of the notices"
+
+# Every crate cargo-about files under MPL-2.0 must have a source entry.
+awk '/\(MPL-2\.0\)$/{p=1; next} p&&/^  - /{print $2" "$3; seen=1; next} p&&seen{p=0; seen=0}' \
+	"$work/cli.txt" "$work/desktop.txt" | sort -u >"$work/about-mpl.txt"
+cut -f1,2 "$work/mpl.tsv" | tr '\t' ' ' | sort -u >"$work/meta-mpl.txt"
+[ -s "$work/about-mpl.txt" ] || die "cargo-about lists no MPL-2.0 crates; review Part 4 of the notices"
+missing=$(comm -23 "$work/about-mpl.txt" "$work/meta-mpl.txt")
+[ -z "$missing" ] || die "cargo-about lists MPL-2.0 crates that cargo metadata missed: $missing"
+
+crates_io='registry+https://github.com/rust-lang/crates.io-index'
+while IFS=$'\t' read -r name version license source repository; do
+	printf -- '- %s %s (%s)\n' "$name" "$version" "$license"
+	case $source in
+	"$crates_io")
+		printf '  Source: https://crates.io/crates/%s/%s\n' "$name" "$version"
+		printf '  Download: https://crates.io/api/v1/crates/%s/%s/download\n' "$name" "$version"
+		;;
+	git+*'#'*)
+		url=${source#git+}
+		rev=${url##*#}
+		url=${url%%#*}
+		url=${url%%\?*}
+		[ -n "$rev" ] && [ -n "$url" ] || die "cannot read the Git source of MPL crate $name $version: $source"
+		printf '  Source: %s at revision %s\n' "$url" "$rev"
+		;;
+	*)
+		die "MPL crate $name $version has an unsupported source '$source'; add its source link to Part 4"
+		;;
+	esac
+	[ -z "$repository" ] || printf '  Upstream repository: %s\n' "$repository"
+done <"$work/mpl.tsv" >"$work/mpl.txt"
+
 rule='=============================================================================='
 {
 	printf 'Third-party notices for Litze\n\n'
@@ -125,9 +204,17 @@ rule='==========================================================================
 	sed -n '/^This Font Software is licensed under the SIL Open Font License/,$p' "$rune_root/$inter"
 	printf '\n------------------------------------------------------------------------------\n'
 	sed 's/^## [0-9]*\. //' "$work/cursors.md"
+	printf '\n%s\nPart 4: Source code for MPL-2.0 components\n%s\n\n' "$rule" "$rule"
+	printf 'The crates below are licensed under the Mozilla Public License 2.0\n'
+	printf '(MPL-2.0), reproduced in Parts 1 and 2. Litze distributes them\n'
+	printf 'unmodified, at the exact versions pinned in Cargo.lock and\n'
+	printf 'desktop/Cargo.lock at https://github.com/niklas-heer/litze. You can get\n'
+	printf 'the source code of each version from the links below.\n\n'
+	cat "$work/mpl.txt"
 } >"$work/notices.txt"
 
-# Sanity checks: both graphs, both platforms, Rune and no template leftovers.
+# Sanity checks: both graphs, both platforms, Rune, MPL-2.0 sources and no
+# template leftovers or HTML escapes.
 check() {
 	grep -q -F -- "$1" "$work/notices.txt" || die "generated notices lack '$1'"
 }
@@ -139,8 +226,15 @@ check 'Copyright (c) 2026 Anomaly'
 check 'The Inter Project Authors'
 check 'IBM Corp.'
 check 'The Chromium Authors'
+check 'Part 4: Source code for MPL-2.0 components'
+check 'https://crates.io/crates/spellbook/'
+check 'https://crates.io/crates/opuscule/'
+check 'https://crates.io/crates/symphonia/'
 if grep -q -F '{{' "$work/notices.txt"; then
 	die "generated notices contain unrendered template text"
+fi
+if grep -q -F '&quot;' "$work/notices.txt"; then
+	die "generated notices contain HTML-escaped text"
 fi
 
 mv "$work/notices.txt" "$notices_file"
