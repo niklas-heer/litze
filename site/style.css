@@ -729,6 +729,34 @@ nav a:hover {
   color: var(--ink);
 }
 
+/* A real session from the desktop example */
+.desktop {
+  padding-top: clamp(56px, 8vw, 110px);
+}
+.desktop figure {
+  margin: 0;
+}
+.desktop img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  box-shadow: 0 14px 36px #30291010;
+}
+.desktop figcaption {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  margin-top: 20px;
+  color: var(--ink-2);
+}
+.desktop figcaption code {
+  color: var(--ink);
+  font-size: .92em;
+}
+
 /* Today and vision */
 .today {
   padding-block: clamp(56px, 8vw, 110px);

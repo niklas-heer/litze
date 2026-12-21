@@ -61,6 +61,7 @@
               >Try the demo <span aria-hidden="true">↓</span></a
             >
             <a class="text-link" href="/docs/release/#install-from-source">Install preview 1</a>
+            <a class="text-link" href="#desktop">See the desktop app</a>
           </div>
         </div>
         <img
@@ -253,6 +254,30 @@ litze diff ../search first
         </div>
       </section>
 
+      <section class="desktop wrap" id="desktop" aria-labelledby="desktop-title">
+        <div class="section-head">
+          <p class="eyebrow"><span class="dot"></span>Litze Desktop · Development branch</p>
+          <h2 id="desktop-title">The API changed again. Which version did you try?</h2>
+          <p class="section-lede">
+            Open <b>first</b> to see the code you ran. The API agent has
+            since changed how results are ranked. Keep the panel and API
+            you tried together, then carry the new ranking into the next
+            round of work.
+          </p>
+        </div>
+        <figure>
+          <a href="/desktop.png" aria-label="Open the full-size Litze Desktop screenshot">
+            <img src="/desktop.png" width="2560" height="1640" loading="lazy"
+              alt="Litze Desktop shows three agent directories. The frozen patch includes the API, the panel and a borrowed icon. The API agent has newer edits." />
+          </a>
+          <figcaption>
+            <span>Run <code>mise run desktop-demo</code> from <code>main</code>
+              to open this review in a temporary project.</span>
+            <a class="text-link" href="/docs/desktop/">Try Litze Desktop <span aria-hidden="true">→</span></a>
+          </figcaption>
+        </figure>
+      </section>
+
       <section id="today" class="today wrap" aria-labelledby="today-title">
         <div class="section-head">
           <p class="eyebrow"><span class="dot"></span>Status</p>
@@ -283,7 +308,7 @@ litze diff ../search first
               their work back.
             </p>
             <p>
-              Today you run the commands and choose the agents. We are working
+              Today you start the agents and choose their directories. We are working
               toward an editor workflow that also lets you try a library
               change in every project that uses it.
             </p>

@@ -99,6 +99,7 @@ const ASSETS: &[&str] = &[
     "bricolage-grotesque.woff2",
     "litze.png",
     "preview.png",
+    "desktop.png",
     "mark.svg",
 ];
 

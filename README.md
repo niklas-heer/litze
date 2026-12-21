@@ -32,6 +32,8 @@ walks through setup, borrowing a file and continuing after a commit.
 The desktop app and the commands below for continuing work are still
 in development. Preview 1 includes the original CLI workflow.
 
+[![Litze Desktop showing the frozen search patch, a borrowed icon and a newer API draft](site/desktop.png)](docs/desktop.md)
+
 ## Give each agent a directory
 
 Try [v0.1.0-preview.1](https://github.com/niklas-heer/litze/releases/tag/v0.1.0-preview.1)

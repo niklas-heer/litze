@@ -33,6 +33,7 @@ fn fixture() -> PathBuf {
         "mark.svg",
         "litze.png",
         "preview.png",
+        "desktop.png",
         "style.css",
         "demo.js",
         "braid.svg",
@@ -264,6 +265,11 @@ fn builds_the_repository_docs() {
     .unwrap_or_else(|e| panic!("{e:#?}"));
     assert!(report.pages.iter().any(|p| p == "/docs/cli/"));
     assert!(out.join("index.html").is_file(), "homepage copied");
+    assert!(report.pages.iter().any(|p| p == "/docs/desktop/"));
+    assert_eq!(
+        fs::read(out.join("desktop.png")).unwrap(),
+        fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../site/desktop.png")).unwrap()
+    );
     assert!(check_links(&out) > 500);
     let _ = fs::remove_dir_all(out);
 }
