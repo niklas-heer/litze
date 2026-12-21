@@ -78,6 +78,20 @@ the response format again while you look at the first version.
 Run `litze status ../search` again. The review now marks the API draft
 as `(changed since)` so you can see exactly who moved on.
 
+## Check one letter in a live draft
+
+On `main`, run `litze diff ../search --agent shortcuts --edits`.
+The example shows the entire change to the shortcut hint.
+
+```text
+modified src/keys.rs
+  2:22 → 2:22  "F" → "K"
+```
+
+The hint now says `Ctrl+K`. The binding hasn't changed. Leave that draft
+out while you review the panel. Use `litze diff ../search first --edits`
+for a saved review or [get the exact ranges as JSON](docs/agents.md#see-the-exact-text-that-changed).
+
 ## Bring in the icon
 
 Suppose you have a design system checked out next to your app. Try

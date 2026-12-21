@@ -70,6 +70,57 @@ Your global Git excludes and the original checkout’s `.git/info/exclude`
 don’t carry over. Check for local configuration and secrets before you
 freeze a review.
 
+## See the exact text that changed
+
+On `main`, the shortcuts agent has changed the hint from `Ctrl+F` to
+`Ctrl+K`. Did it also update the key binding? Inspect the live draft
+before including it in a review. Pause that agent while Litze reads
+its files.
+
+```sh
+litze diff ../search --agent shortcuts --edits
+```
+
+```text
+modified src/keys.rs
+  2:22 → 2:22  "F" → "K"
+```
+
+Only the hint changed. Leave shortcuts out until the binding is ready.
+The numbers give the line and column in the original file and in the
+draft. Both start at 1. A tab counts as one column. A letter with a
+combining accent or an emoji made of several characters also counts
+as one column.
+
+Use the same commands with a review name to inspect what you froze,
+even if the agent has since moved on.
+
+```sh
+litze diff ../search first --edits
+litze diff ../search first --json
+```
+
+Plain `litze diff` prints a Git patch. Litze computes the text ranges
+from the file contents, so Git may group changes differently.
+With `--edits`, Litze quotes
+whitespace and line breaks and shortens long replacements. With `--json`,
+you get the complete replacement text for each edit. The version 1
+document identifies the base commit and the source. A review has a name
+and identity. A live draft has an agent name, revision and work identity.
+
+Each entry in `files` has a path, change kind, byte counts, binary flag
+and ordered edits. Each edit has an `old` and a `new` side. Each side
+gives the exact `text`, its starting `line` and `column`, and zero-based
+UTF-8 byte offsets `start` and `end`. The end is exclusive. An insertion
+has an empty old range. A deletion has an empty new range. Line endings
+are part of the text. Files containing a NUL byte or invalid UTF-8 get
+a binary summary and no text edits.
+
+Litze compares the saved bytes. Repeated text can have several valid
+alignments, and large rewrites can return a wider replacement to bound
+the work. You can compare two drafts on the same line this way. Different
+versions of the same file still need you to resolve the conflict.
+
 ## Run two drafts together
 
 Ask the API and UI agents to finish saving their files. Pause writes in

@@ -39,6 +39,8 @@ Agent workspaces (run start, apply, recover and advance at the Git root):
   advance SESSION NEXT             Carry live drafts to HEAD in a new session
       [--after REVIEW]...          Account for committed review paths
   diff SESSION REVIEW              Print the frozen changes as a patch
+  diff SESSION --agent NAME        Compare one live draft with the session base
+      [--edits | --json]           Show the exact text changes within lines
   apply SESSION REVIEW             Bring reviewed changes back without staging
   recover SESSION REVIEW           Finish an interrupted apply
       [--identity ID]              Guard diff, apply or recover by review ID
@@ -53,7 +55,7 @@ Examples and JSON commands:
   help                             Show this help
   version                          Show the version
 
-JSON commands read one request from standard input. See docs/cli.md.
+Compose, verify, diagnose and explain read JSON from standard input. See docs/cli.md.
 ";
 
 /// A versioned error with a stable code and exit status.

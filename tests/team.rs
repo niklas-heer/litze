@@ -888,3 +888,163 @@ fn busy_session_or_checkout_stops_writes_before_they_begin() -> TestResult {
     assert_eq!(read(&f.repo, "a.txt")?, "one\ntwo\nthree\n");
     Ok(())
 }
+
+#[test]
+fn inspect_live_and_frozen_edits_on_one_line() -> TestResult {
+    let f = Fixture::new()?;
+    let old = "fn run() {\r\n\t👩🏾‍💻 search(query, 10, 4);\r\n}\r\n";
+    let new = old.replace("10, 4", "20, 6");
+    write(&f.repo, "search.rs", old)?;
+    f.commit(&f.repo, "search")?;
+    f.start(&["api", "ui"])?;
+    write(&f.agent("api"), "search.rs", &new)?;
+    write(&f.agent("ui"), "search.rs", &old.replace("query", "term"))?;
+    let live = f.ok(&f.repo, &["diff", f.sess(), "--agent", "api", "--edits"])?;
+    assert_eq!(
+        live,
+        "modified search.rs\n  2:18 → 2:18  \"1\" → \"2\"\n  2:22 → 2:22  \"4\" → \"6\"\n"
+    );
+    let draft: serde_json::Value =
+        serde_json::from_str(&f.ok(&f.repo, &["diff", f.sess(), "--agent", "api", "--json"])?)?;
+    assert_eq!(
+        draft
+            .pointer("/source/agent")
+            .and_then(serde_json::Value::as_str),
+        Some("api")
+    );
+    let patch = f.ok(&f.repo, &["diff", f.sess(), "--agent", "api"])?;
+    assert!(patch.contains("diff --git a/search.rs b/search.rs"));
+    let err = f.fails(&f.repo, &["try", f.sess(), "both", "api", "ui"])?;
+    assert!(err.contains("edit/edit on search.rs") && err.contains("--edits"));
+    assert!(!f.session.join("reviews/both").exists());
+    f.try_review("first", &["api"])?;
+    write(&f.agent("api"), "search.rs", "next draft\n")?;
+    assert_eq!(f.ok(&f.repo, &["diff", f.sess(), "first"])?, patch);
+    assert_eq!(
+        f.ok(&f.repo, &["diff", f.sess(), "first", "--edits"])?,
+        live
+    );
+    let saved: serde_json::Value =
+        serde_json::from_str(&f.ok(&f.repo, &["diff", f.sess(), "first", "--json"])?)?;
+    assert_eq!(draft.get("files"), saved.get("files"));
+    let identity = saved
+        .pointer("/source/identity")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("no identity")?;
+    assert_eq!(
+        f.ok(
+            &f.repo,
+            &["diff", f.sess(), "first", "--identity", identity, "--edits"]
+        )?,
+        live
+    );
+    let changes = saved
+        .pointer("/files/0/edits")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("no edits")?;
+    assert_eq!(changes.len(), 2);
+    let mut rebuilt = old.to_string();
+    for change in changes.iter().rev() {
+        let span = |side: &str| -> Result<std::ops::Range<usize>, Box<dyn Error>> {
+            let at = |key| {
+                change
+                    .pointer(&format!("/{side}/{key}"))
+                    .and_then(serde_json::Value::as_u64)
+                    .ok_or("no offset")
+            };
+            Ok(usize::try_from(at("start")?)?..usize::try_from(at("end")?)?)
+        };
+        let range = span("old")?;
+        assert_eq!(
+            old.get(range.clone()),
+            change
+                .pointer("/old/text")
+                .and_then(serde_json::Value::as_str)
+        );
+        let replacement = new.get(span("new")?).ok_or("wrong new range")?;
+        assert_eq!(
+            Some(replacement),
+            change
+                .pointer("/new/text")
+                .and_then(serde_json::Value::as_str)
+        );
+        rebuilt.replace_range(range, replacement);
+    }
+    assert_eq!(rebuilt, new);
+    assert_eq!(read(&f.repo, "search.rs")?, old);
+    assert_eq!(read(&f.agent("api"), "search.rs")?, "next draft\n");
+    Ok(())
+}
+
+#[test]
+fn inspect_empty_binary_and_invisible_edits() -> TestResult {
+    let f = Fixture::new()?;
+    f.start(&["api"])?;
+    let dir = f.agent("api");
+    fs::write(dir.join("a.txt"), "one\ntwo\nthree")?;
+    fs::remove_file(dir.join("b.txt"))?;
+    fs::write(dir.join("empty"), "")?;
+    fs::write(dir.join("nul"), b"secret\0text")?;
+    fs::write(dir.join("invalid"), [0xff])?;
+    fs::write(dir.join("long"), "x".repeat(900))?;
+    f.try_review("first", &["api"])?;
+    let summary = f.ok(&f.repo, &["diff", f.sess(), "first", "--edits"])?;
+    assert!(summary.contains("3:6 → 3:6  \"\\n\" → \"\""));
+    assert!(summary.contains("binary  0 → 11 bytes"));
+    assert!(summary.contains("empty file"));
+    assert!(summary.contains("… (900 bytes)"));
+    let raw = f.ok(&f.repo, &["diff", f.sess(), "first", "--json"])?;
+    assert!(!raw.contains("secret"));
+    let json: serde_json::Value = serde_json::from_str(&raw)?;
+    let files = json
+        .get("files")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("no files")?;
+    let file = |path| {
+        files
+            .iter()
+            .find(|f| f.get("path").and_then(serde_json::Value::as_str) == Some(path))
+            .ok_or("missing path")
+    };
+    for path in ["nul", "invalid"] {
+        assert_eq!(file(path)?.get("binary"), Some(&serde_json::json!(true)));
+        assert_eq!(file(path)?.get("edits"), Some(&serde_json::json!([])));
+    }
+    assert_eq!(
+        file("empty")?.get("kind"),
+        Some(&serde_json::json!("added"))
+    );
+    assert_eq!(
+        file("b.txt")?.pointer("/edits/0/old/text"),
+        Some(&serde_json::json!("alpha\nbeta\n"))
+    );
+    assert_eq!(
+        file("long")?.pointer("/edits/0/new/text"),
+        Some(&serde_json::json!("x".repeat(900)))
+    );
+    Ok(())
+}
+
+#[test]
+fn diff_rejects_bad_requests_before_printing_edits() -> TestResult {
+    let f = Fixture::new()?;
+    f.start(&["api"])?;
+    write(&f.agent("api"), "a.txt", "changed\n")?;
+    f.try_review("first", &["api"])?;
+    for rest in [
+        &["--agent", "../repo", "--json"][..],
+        &["--agent", "api", "--identity", "bad"],
+        &["--agent"],
+        &["first", "--json", "--json"],
+        &["first", "--edits", "--json"],
+        &["first", "--agent", "api"],
+        &["first", "--json", "--identity", "bad"],
+        &["first", "--identity", "bad", "--edits"],
+        &["first", "--edits", "--other"],
+    ] {
+        let args = [&["diff", f.sess()][..], rest].concat();
+        let out = f.litze(&f.repo, &args)?;
+        assert!(!out.status.success() && out.stdout.is_empty(), "{args:?}");
+    }
+    Ok(())
+}

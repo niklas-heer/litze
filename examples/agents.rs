@@ -98,10 +98,10 @@ pub fn render(query: &str, hits: &[&str]) -> String {
 }
 "#;
 
-const KEYS_BASE: &str = r"pub fn hint() -> Option<&'static str> {
-    None
+const KEYS_BASE: &str = r#"pub fn hint() -> Option<&'static str> {
+    Some("Press Ctrl+F to search")
 }
-";
+"#;
 
 const KEYS_SHORTCUTS: &str = r#"pub fn hint() -> Option<&'static str> {
     Some("Press Ctrl+K to search")
@@ -117,6 +117,7 @@ const CLOSE_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0
 const EXPECTED_RUN: &str = "[Magnifier icon] 2 result(s) for \"search\"
   - Search design notes
   - Research search ranking
+Press Ctrl+F to search
 ";
 
 const EXPECTED_STATUS: &str = " M src/panel.rs
@@ -178,6 +179,12 @@ fn conduct_review(demo: &Demo, app: &Path, session: &Path) -> Result<(), String>
     println!("  shortcuts  src/keys.rs    Ctrl+K hint (not ready for review)");
     println!();
     demo.litze(app, &["status", "../search"])?;
+
+    say("The hint changed by one letter. Leave it out until the binding is ready.");
+    demo.litze(
+        app,
+        &["diff", "../search", "--agent", "shortcuts", "--edits"],
+    )?;
 
     say("Review api and ui together with the design system's icon:");
     demo.litze(

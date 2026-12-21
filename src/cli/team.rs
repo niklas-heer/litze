@@ -36,6 +36,7 @@
 
 mod advance;
 mod apply;
+mod diff;
 mod files;
 mod identity;
 mod report;
@@ -86,7 +87,8 @@ usage:
   litze status [--json] SESSION
   litze advance SESSION NEXT [--after REVIEW]...
   litze try SESSION REVIEW AGENT... [--from REPO SOURCE DEST]...
-  litze diff SESSION REVIEW [--identity ID]
+  litze diff SESSION REVIEW [--edits | --json] [--identity ID]
+  litze diff SESSION --agent NAME [--edits | --json]
   litze apply SESSION REVIEW [--identity ID]
   litze recover SESSION REVIEW [--identity ID]";
 
@@ -122,8 +124,7 @@ pub fn run(args: &[String]) -> io::Result<()> {
         ["status", session] => status::run(Path::new(session), false),
         ["status", "--json", session] => status::run(Path::new(session), true),
         ["try", session, review, rest @ ..] => try_review(Path::new(session), review, rest),
-        ["diff", session, review] => diff(Path::new(session), review, None),
-        ["diff", session, review, "--identity", id] => diff(Path::new(session), review, Some(id)),
+        ["diff", session, args @ ..] => diff::run(Path::new(session), args),
         [action @ ("apply" | "recover"), session, review] => {
             apply_review(Path::new(session), review, None, *action == "recover")
         }
@@ -494,18 +495,6 @@ fn review_record(
     Ok(record)
 }
 
-fn diff(session: &Path, review: &str, expected: Option<&str>) -> io::Result<()> {
-    let session = Session::open(session)?;
-    let (base, snapshot) = session.base()?;
-    let frozen = load_review(&session, &base, &snapshot, review)?;
-    verify_identity(&frozen, expected)?;
-    let (old, new) = affected(&base, &frozen.result);
-    let patch = apply::patch(&session.record.commit, &old, &new)?;
-    let mut out = io::stdout().lock();
-    out.write_all(&patch)?;
-    out.flush()
-}
-
 fn verify_identity(frozen: &Frozen, expected: Option<&str>) -> io::Result<()> {
     if expected.is_some_and(|id| id != frozen.record.identity.to_string()) {
         return Err(invalid(
@@ -700,7 +689,7 @@ fn conflict_error(conflicts: &[Conflict]) -> io::Error {
         message.push_str(&line);
     }
     message.push_str(
-        "\nSettle it in one agent's workspace or select agents that do not overlap, then run try again.",
+        "\nInspect each draft with `litze diff SESSION --agent NAME --edits`. Settle it in one agent's workspace or select agents that do not overlap, then run try again.",
     );
     invalid(message)
 }
