@@ -4,13 +4,83 @@ Open the search panel and API together. Leave the shortcuts agent alone.
 When the API changes again, you can still see the exact version you tried
 and bring it back to your checkout.
 
-The desktop app is part of the [preview 2 source release](release.md).
-It is experimental and has no packaged download. Build the window and
-CLI from the same checkout so they agree on the session format.
+## Download preview 2
+
+Choose your platform. Each archive contains Litze Desktop and the matching
+`litze` command. You need Git and a graphical desktop. You can start a
+session without installing Rust.
+
+| Download | Requirements |
+| --- | --- |
+| [Linux x86_64 (.tar.gz)](https://github.com/niklas-heer/litze/releases/download/v0.1.0-preview.2/litze-0.1.0-preview.2-linux-x86_64.tar.gz) | glibc 2.35 or newer, Vulkan, fontconfig, xkbcommon and a Wayland or X11 desktop. X11 also needs libxkbcommon-x11 |
+| [macOS Apple Silicon (.zip)](https://github.com/niklas-heer/litze/releases/download/v0.1.0-preview.2/Litze-0.1.0-preview.2-macos-arm64.zip) | macOS 14 or newer on an Apple Silicon Mac |
+
+Download [SHA256SUMS](https://github.com/niklas-heer/litze/releases/download/v0.1.0-preview.2/SHA256SUMS)
+to the same folder as your archive. Run the commands for your platform
+from that folder. Stop if the checksum fails.
+
+### Linux
+
+The app needs Vulkan graphics drivers, fontconfig and xkbcommon. Under
+X11 it also needs libxkbcommon-x11. On Debian and Ubuntu, install
+`libvulkan1`, `libfontconfig1`, `libxkbcommon0` and
+`libxkbcommon-x11-0`. Most desktop installations include them.
+
+```sh
+grep ' litze-0.1.0-preview.2-linux-x86_64.tar.gz$' SHA256SUMS | sha256sum -c -
+```
+
+Extract the archive in a directory that doesn’t already contain a
+`Litze` folder. Put the entire folder where you want to keep it.
+
+```sh
+tar -xzf litze-0.1.0-preview.2-linux-x86_64.tar.gz
+cd Litze
+./litze --version
+./litze-desktop
+```
+
+To add Litze to your application menu, run `./install-menu-entry.sh` from
+the final folder. It only changes your user account. Run it again if you
+move the folder. To remove the shortcut, run `./install-menu-entry.sh --remove`.
+
+### macOS
+
+This preview has an ad hoc signature and hasn’t been notarized by Apple.
+macOS may block it on first launch. If you verified the checksum below,
+[Apple’s guide](https://support.apple.com/en-us/102445) explains how to
+open an app from an unknown developer. You can also
+[build from source](#run-the-three-agent-demo).
+
+```sh
+grep ' Litze-0.1.0-preview.2-macos-arm64.zip$' SHA256SUMS | shasum -a 256 -c -
+```
+
+Double-click the ZIP in Finder, drag **Litze.app** to **Applications**
+and open it. Run `git --version` in Terminal to check that Git is
+available. You can run the included CLI directly.
+
+```sh
+/Applications/Litze.app/Contents/MacOS/litze --version
+```
+
+### Start a session
+
+Choose **New session** to [use your own project](#use-your-own-project).
+Keep the two executables together. To run the commands in the
+[agent guide](agents.md), put the Linux `Litze` folder or
+`/Applications/Litze.app/Contents/MacOS` on your PATH.
+Check that `litze --version` prints `litze 0.1.0-preview.2`.
+If you previously set `LITZE_BIN` for development, unset it before launch
+so Desktop uses its bundled CLI.
+
+Keep your sessions outside the installation folder. Save important drafts
+in Git before upgrading. Keep the original build to finish existing sessions.
 
 ## Run the three-agent demo
 
-Use Git, Rust and [mise](https://mise.jdx.dev/) on Linux or macOS.
+This optional demo builds from source. Use Git, Rust and
+[mise](https://mise.jdx.dev/) on Linux or macOS.
 The app needs a graphical desktop. The first build also downloads and
 compiles Rune and its graphics dependencies.
 
@@ -53,7 +123,8 @@ characters, use [the text diff commands](agents.md#see-the-exact-text-that-chang
 
 ## Use your own project
 
-From the Litze source directory, run `mise run desktop`. Start with a
+Open Litze Desktop or run `mise run desktop` from a source checkout.
+Start with a
 small Git project you trust. Choose **New session**, paste the absolute
 path to your project root and give each agent a name. Litze suggests a
 new folder next to the project. Each agent gets a copy of the committed

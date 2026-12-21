@@ -18,27 +18,23 @@ An agent’s next edit stays in its own workspace.
 
 [Try the interactive demo](https://litze.nheer.io/#demo) ·
 [Documentation](https://litze.nheer.io/docs/) ·
-[Vision](docs/vision.md) · [Install preview 2](docs/release.md#install-from-source)
+[Vision](docs/vision.md) · [Download preview 2](docs/desktop.md#download-preview-2)
 
-## Try the desktop app
+## Download Litze Desktop
 
-On Linux or macOS with Git, Rust and [mise](https://mise.jdx.dev/),
-build the app from the preview 2 source. You need a graphical desktop.
+**[Linux x86_64](https://github.com/niklas-heer/litze/releases/download/v0.1.0-preview.2/litze-0.1.0-preview.2-linux-x86_64.tar.gz)** ·
+**[macOS Apple Silicon](https://github.com/niklas-heer/litze/releases/download/v0.1.0-preview.2/Litze-0.1.0-preview.2-macos-arm64.zip)** ·
+[Installation and checksums](docs/desktop.md#download-preview-2)
 
-```sh
-git clone --branch v0.1.0-preview.2 https://github.com/niklas-heer/litze.git
-cd litze
-mise run desktop-demo
-```
+Preview 2 includes the desktop app and its matching CLI. You need Git.
+Linux requires glibc 2.35 or newer and Vulkan. The Mac build requires
+macOS 14 or newer. It has an ad hoc signature and Apple hasn’t notarized
+it, so macOS may block it.
 
-The first build takes a while. The window opens a working search app’s
-first review. Compare the saved code with the agents’ newer drafts,
-try another combination or apply the first one. Everything lives in
-temporary projects until you close the demo.
-
-Run `mise run desktop` for your own projects. [The desktop guide](docs/desktop.md)
-walks through setup, borrowing a file and continuing after a commit.
-The desktop app is experimental and has no packaged download.
+Open **New session** and choose a small Git project you trust.
+Give each coding agent a directory. When the API and panel are ready,
+select both agents and freeze a review. The [desktop guide](docs/desktop.md)
+also shows how to [run the search demo from source](docs/desktop.md#run-the-three-agent-demo).
 
 [![Litze Desktop showing the frozen search patch, a borrowed icon and a newer API draft](site/desktop.png)](docs/desktop.md)
 
@@ -60,7 +56,7 @@ Look for `(changed since)` next to `api`. The app ran with the first draft.
 The example checks that you got that draft back while the newer one
 stayed in the agent’s directory.
 
-For your own project, [install Litze](docs/release.md#install-from-source)
+For your own project, [install Litze](docs/release.md)
 and run this from the root of a small Git checkout.
 
 ```sh
@@ -193,7 +189,7 @@ can also [isolate edits that fail together](docs/cli.md#diagnose).
 
 ## What you can use today
 
-The [source preview](docs/release.md) covers the Rust library, the
+The [developer preview](docs/release.md) covers the Rust library, the
 `litze` command and the experimental desktop app. The other crates are
 experiments you can build separately.
 Keep your existing Git repository as the project history.
@@ -247,6 +243,8 @@ cargo run --locked --quiet -p litze-ci --example policy
 Use `cargo test --locked --workspace --no-default-features` on Rust 1.85
 to test without the script runtime. See [mise.toml](mise.toml) for
 opt-in kernel tests, SSH checks and performance measurements.
+
+For native release builds, see [Build Litze Desktop downloads](packaging/README.md).
 
 ### Website
 

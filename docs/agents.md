@@ -20,7 +20,8 @@ cargo build --locked --bin litze
 cargo run --locked --example agents
 ```
 
-To use the commands in your own project, [install preview 2](release.md#install-from-source).
+For your own project, use the [CLI bundled with Desktop](desktop.md#start-a-session)
+or [install the CLI from source](release.md#install-from-source).
 Try a small project you trust on Linux or macOS. Save a backup first.
 This is a local preview. Git keeps your history.
 

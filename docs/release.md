@@ -6,10 +6,14 @@ combine independent changes. Save that version as a review, run it and
 bring it back to Git while the agents keep working.
 
 [Litze v0.1.0-preview.2](https://github.com/niklas-heer/litze/releases/tag/v0.1.0-preview.2)
-is a source release for **small, trusted Git projects on Linux and macOS**.
-It includes the CLI, the Rust library and the new native desktop app.
-You need Git and Rust. The checkout pins Rust 1.100.1 in
-[rust-toolchain.toml](../rust-toolchain.toml).
+is for **small, trusted Git projects on Linux and macOS**.
+[Download Litze Desktop and the matching CLI](desktop.md#download-preview-2)
+for Linux x86_64 or Apple Silicon Macs. You need Git. The macOS package
+has an ad hoc signature and Apple hasn’t notarized it.
+
+The [source checkout](#install-from-source) includes the Rust library,
+the CLI, the desktop app and the runnable examples. It pins Rust 1.100.1
+in [rust-toolchain.toml](../rust-toolchain.toml).
 
 ## What changed since preview 1
 
@@ -69,8 +73,9 @@ It removes the demo projects on exit.
 
 ## Try the desktop app
 
-With [mise](https://mise.jdx.dev/) and a graphical desktop, run this
-from the same checkout. If mise asks for trust, review
+Open the [downloaded app](desktop.md#download-preview-2) to start your own session.
+To try the search example, use [mise](https://mise.jdx.dev/) and a graphical
+desktop. Run this from the source checkout. If mise asks for trust, review
 [mise.toml](../mise.toml) before approving it.
 
 ```sh
@@ -86,7 +91,7 @@ To open your own project, run `mise run desktop`.
 | Interface | What you can use | Compatibility |
 | --- | --- | --- |
 | [Agent workspaces](agents.md) | `start`, `status`, `try`, `diff`, `apply`, `recover` and `advance` | Keep one build for the life of a session. Terminal output and saved files can change between previews. |
-| [Desktop](desktop.md) | Create and reopen sessions, review drafts, apply changes and continue after a commit | Build the app and CLI from the same tag. |
+| [Desktop](desktop.md) | Create and reopen sessions, review drafts, apply changes and continue after a commit | Use the bundled CLI or build both from the same tag. |
 | [JSON commands](cli.md) | Compose, verify, diagnose and explain conflicts | Use requests and responses with `"version": 1`. Pin this tag if you rely on specific fields, error codes or exit statuses. |
 | [Rust library](../src/lib.rs) | Fork a snapshot, freeze changes, combine them, resolve conflicts and check the result | Pin the Git tag in Cargo. Public types, method signatures and ID encodings may change in a later preview. |
 
