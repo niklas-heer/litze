@@ -171,8 +171,10 @@ before moving on.
 
 On `main`, use `compose_text` to combine independent text edits like
 the workspace commands do. When it merges text, the candidate ID also
-covers the merged output. The original `compose`, explicit decisions,
-JSON composition and store releases retain their whole-file rules.
+covers the merged output. `replay_text` checks saved results against
+that ID, even if the merge rules have changed. The original `compose`,
+explicit decisions, JSON composition and store releases retain their
+whole-file rules.
 
 In German, a *Litze* (LIT-suh) is a flexible wire made of fine strands.
 You can follow each strand through the braid. Litze keeps each contributor’s

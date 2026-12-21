@@ -1398,7 +1398,9 @@ pub fn compose_with(
 /// Persisted workflows replay candidates with [`compose_with`], which does
 /// not combine text. A store therefore refuses to publish or restore a
 /// combined candidate: replaying its revisions reports the edit-edit
-/// conflict instead of reproducing the identity. This function takes no
+/// conflict instead of reproducing the identity. To check a saved combined
+/// candidate without depending on today's merge rules, use
+/// [`replay_text`] with its saved merged contents. This function takes no
 /// decisions. A decision for a conflict reported here applies only through
 /// [`compose_with`], which does not combine text and may report the original
 /// edit-edit conflict instead. Only files that several changes wrote are
@@ -1410,6 +1412,33 @@ pub fn compose_with(
 /// combining text.
 pub fn compose_text(base: &Snapshot, changes: &[Change]) -> Result<Candidate, ComposeError> {
     merge::compose_text(base, changes)
+}
+
+/// Rebuilds a candidate that [`compose_text`] produced earlier, taking each
+/// combined file's content from `merged` instead of running
+/// [`text::combine`], so later changes to the merge rules cannot change or
+/// reject a saved result.
+///
+/// `merged` is asked only for an ordinary edit-edit conflict that
+/// [`compose_text`] would try to combine, with the file's final path, and
+/// returns the saved merged bytes or `None` when nothing was saved for that
+/// path. It never resolves other conflicts. With no such conflict it is
+/// never called, and the result equals [`compose`].
+///
+/// Returns the candidate only when the rebuilt identity equals `expected`.
+/// That identity binds the base tree, every selected revision (and through
+/// it every input path and content) and, for each combined file, its final
+/// path, file identity and merged content identity. Any difference in
+/// inputs, merged bytes or the set of combined files yields `None`, as does
+/// any conflict that remains.
+#[must_use]
+pub fn replay_text(
+    base: &Snapshot,
+    changes: &[Change],
+    expected: CandidateId,
+    mut merged: impl FnMut(&str) -> Option<Vec<u8>>,
+) -> Option<Candidate> {
+    merge::replay_text(base, changes, expected, &mut merged)
 }
 
 /// The function a [`Check`] runs.

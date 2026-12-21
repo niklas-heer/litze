@@ -25,8 +25,12 @@ that Litze can already locate precisely.
 ## Consequences
 
 - A review keeps each original revision. When Litze combines text, its
-  candidate ID also covers the resulting files. Replaying a review must
-  reproduce the saved result.
+  candidate ID also covers the resulting files. Replay uses those saved
+  bytes and verifies the candidate ID. Changing a merge rule must never
+  change an existing review or prevent recovery of an interrupted apply.
+- Use review format 3 for combined text. Keep ordinary reviews and
+  session metadata at format 2. Read both review formats so existing
+  sessions keep working.
 - After a commit, each contributor’s frozen draft is the starting point
   for its later edits. The new checkout includes the other contributions.
 - Ambiguous or overlapping changes can still need a decision. A clean

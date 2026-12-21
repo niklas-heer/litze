@@ -239,6 +239,11 @@ and paths. The CLI also checks a separate review ID that covers the
 session, file modes and the source of each borrowed file. These checks
 detect accidental damage. They can’t tell you who wrote a file.
 
+When Litze combines edits, it saves the merged bytes alongside the
+original drafts. Reopening the review checks those bytes against the
+candidate ID. A change to the merge rules can affect a new review, but
+it won’t rewrite one you already saved.
+
 ## Keep working after a commit
 
 The following commands are available on `main`. [Preview 1](release.md)
@@ -290,8 +295,8 @@ Recovery completes the remaining paths. It refuses to overwrite a file
 that differs from both its original and reviewed versions. Save any
 intervening edits separately before you resolve that difference. Keep
 the session and its journal until recovery succeeds. Use the same build
-of Litze throughout. It replays the saved edits to verify the result,
-and a build with different merge rules can refuse an older review.
+of Litze throughout a session. Older builds can’t open the new reviews
+that combine text.
 
 ## Read session status from a tool
 

@@ -1139,3 +1139,47 @@ fn incompatible_edits_do_not_claim_review_names_or_alter_inputs() -> TestResult 
     assert_eq!(read(&f.repo, "data")?, "one\0two");
     Ok(())
 }
+
+#[test]
+fn combined_reviews_use_format_3_and_refuse_a_damaged_merged_result() -> TestResult {
+    use serde_json::Value;
+    let f = Fixture::new()?;
+    f.start(&["api", "ui"])?;
+    write(&f.agent("api"), "a.txt", "ONE\ntwo\nthree\n")?;
+    write(&f.agent("ui"), "a.txt", "one\ntwo\nTHREE\n")?;
+    write(&f.agent("ui"), "b.txt", "alpha\nBETA\n")?;
+    f.try_review("text", &["api", "ui"])?;
+    f.try_review("plain", &["ui"])?;
+    let format = |review: &str| -> Result<Value, Box<dyn Error>> {
+        let path = f
+            .session
+            .join(format!(".litze/reviews/{review}/review.json"));
+        let record: Value = serde_json::from_str(&fs::read_to_string(path)?)?;
+        Ok(record.get("format").cloned().unwrap_or(Value::Null))
+    };
+    assert_eq!(format("text")?, 3);
+    assert_eq!(format("plain")?, 2);
+    let session: Value =
+        serde_json::from_str(&fs::read_to_string(f.session.join(".litze/session.json"))?)?;
+    assert_eq!(session.get("format"), Some(&Value::from(2)));
+    let merged = "ONE\ntwo\nTHREE\n";
+    assert!(f.ok(&f.repo, &["diff", f.sess(), "text"])?.contains("+ONE"));
+
+    let blob = f
+        .session
+        .join(".litze/blobs")
+        .join(litze::BlobId::of(merged.as_bytes()).to_string());
+    let saved = fs::read(&blob)?;
+    fs::write(&blob, "damaged")?;
+    f.fails(&f.repo, &["diff", f.sess(), "text"])?;
+    f.fails(&f.repo, &["apply", f.sess(), "text"])?;
+    f.fails(&f.repo, &["recover", f.sess(), "text"])?;
+    assert_eq!(read(&f.repo, "a.txt")?, "one\ntwo\nthree\n");
+    f.ok(&f.repo, &["diff", f.sess(), "plain"])?;
+
+    fs::write(&blob, saved)?;
+    f.ok(&f.repo, &["apply", f.sess(), "text"])?;
+    assert_eq!(read(&f.repo, "a.txt")?, merged);
+    assert_eq!(read(&f.repo, "b.txt")?, "alpha\nBETA\n");
+    Ok(())
+}

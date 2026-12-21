@@ -14,8 +14,8 @@
 //!    - **Sliding.** A pure insertion or deletion in repeated text, such as
 //!      one more `-` in `---`, can be placed at several offsets with the same
 //!      result. The claim covers every such placement, bounded by the
-//!      version's neighbouring edits. The same rule covers replacements whose
-//!      ends could shift.
+//!      version's neighbouring edits. A replacement can also contain
+//!      a repeated prefix or suffix that could move on its own.
 //!    - **Tokens.** Changes extend to the edges of any word they affect
 //!      in the base or the draft. A word consists of graphemes starting
 //!      with a letter, digit or `_`,
@@ -46,7 +46,8 @@
 //! - Versions that agree on one edit but differ on another edit in the same
 //!   token conflict, because only whole claims are recognized as duplicates.
 //! - A coarse edit from [`edits`], reported for dense rewrites or inputs past
-//!   its limits, claims its whole stretch.
+//!   its limits, claims its whole stretch. If checking repeated prefixes
+//!   and suffixes exceeds the comparison budget, the merge stops.
 //!
 //! It only considers ambiguity that sliding single edits explains. Two
 //! versions can still be combined when a completely different alignment of
@@ -61,7 +62,7 @@
 
 use std::ops::Range;
 
-use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::edits;
 
@@ -96,16 +97,24 @@ use super::edits;
 #[must_use]
 pub fn combine(base: &[u8], versions: &[&[u8]]) -> Option<Vec<u8>> {
     let base = plain_text(base)?;
-    let versions = versions
-        .iter()
-        .map(|version| plain_text(version))
-        .collect::<Option<Vec<_>>>()?;
+    let mut changed = Vec::new();
+    for version in versions {
+        let version = plain_text(version)?;
+        if version != base {
+            changed.push(version);
+        }
+    }
+    changed.sort_unstable();
+    changed.dedup();
+    match changed.as_slice() {
+        [] => return Some(base.as_bytes().to_vec()),
+        [only] => return Some(only.as_bytes().to_vec()),
+        _ => {}
+    }
     let tokens = tokens(base);
     let mut claims = Vec::new();
-    for after in versions {
-        if after != base {
-            claims.extend(claims_of(base, after, &tokens)?);
-        }
+    for after in changed {
+        claims.extend(claims_of(base, after, &tokens)?);
     }
     claims.sort_by_key(|claim| (claim.span.start, claim.span.end));
     let accepted = sweep(claims)?;
@@ -168,14 +177,11 @@ fn claims_of<'t>(base: &str, after: &'t str, original: &[Range<usize>]) -> Optio
         if edit.old.start < lower || edit.old.start > edit.old.end || edit.old.end > upper {
             return None;
         }
-        base.get(edit.old.clone())?;
+        let old = base.get(edit.old.clone())?;
         let new = after.get(edit.new.clone())?;
-        let (lo, hi) = reach(base, &edit.old, new, lower, upper);
-        // The neighbouring edits end at known grapheme boundaries.
-        // Limit cursor lookbehind to this gap even in long runs of flags.
-        let gap = base.get(lower..upper)?;
-        let lo = lower + grapheme_floor(gap, lo - lower)?;
-        let hi = lower + grapheme_ceil(gap, hi - lower)?;
+        let (prefix, sticky_left) = reach(base.get(lower..edit.old.start)?, old, new, true)?;
+        let (suffix, sticky_right) = reach(base.get(edit.old.end..upper)?, old, new, false)?;
+        let (lo, hi) = (edit.old.start - prefix, edit.old.end + suffix);
         // Include unchanged characters that became part of the edited
         // token. Otherwise prefixing 10 with 2 and appending 5 to 10
         // could silently turn two different limits into 2105.
@@ -185,11 +191,10 @@ fn claims_of<'t>(base: &str, after: &'t str, original: &[Range<usize>]) -> Optio
         let end = hi.max(edit.old.end + right.min(upper - edit.old.end));
         let start = inside(original, start).map_or(start, |token| token.start);
         let end = inside(original, end).map_or(end, |token| token.end);
-        let insertion = edit.old.is_empty();
         let claim = Claim {
             span: start..end,
-            sticky_start: insertion && lo == start,
-            sticky_end: insertion && hi == end,
+            sticky_start: sticky_left && lo == start,
+            sticky_end: sticky_right && hi == end,
             changes: vec![Change {
                 old: edit.old.clone(),
                 new,
@@ -207,80 +212,84 @@ fn claims_of<'t>(base: &str, after: &'t str, original: &[Range<usize>]) -> Optio
     Some(own)
 }
 
-/// The outermost base offsets that an equivalent placement of the edit
-/// `old → new` could touch, staying within `lower..upper`.
-///
-/// Only shifts that keep both ends on character boundaries count; the
-/// caller rounds the result outwards to grapheme boundaries.
-///
-/// Shifting the edit one byte left is equivalent when the last byte of the
-/// shifted replacement still matches: the replacement is read from the
-/// virtual text `base[..old.start] ++ new`. Shifting right reads from
-/// `new ++ base[old.end..]`. Both loops stop at the version's neighbouring
-/// edits, so a version's slides scan each base byte at most twice.
-fn reach(text: &str, old: &Range<usize>, new: &str, lower: usize, upper: usize) -> (usize, usize) {
-    let (base, new) = (text.as_bytes(), new.as_bytes());
-    let (start, end, len) = (old.start, old.end, new.len());
-    let before = |at: usize| {
-        if at >= start {
-            new.get(at - start)
-        } else {
-            base.get(at)
-        }
-    };
-    let mut left = 0;
-    while start - left > lower {
-        let index = start + len - left - 1;
-        match (before(index), base.get(end - left - 1)) {
-            (Some(x), Some(y)) if x == y => left += 1,
-            _ => break,
+/// How much unchanged text an edit could also occupy, and whether an
+/// insertion could land at that edge. Examine the gap on one side at a time.
+/// For the left gap we compare backwards, starting next to the edit.
+fn reach(gap: &str, old: &str, new: &str, left: bool) -> Option<(usize, bool)> {
+    if gap.is_empty() {
+        return Some((0, old.is_empty()));
+    }
+
+    // Diff can fold a replacement and a neighbouring insertion or
+    // deletion together. In a--b -> AA-b, the diff replaces a- with AA.
+    // The removed dash can still be either dash. Test every nonempty
+    // suffix (prefix on the left) that could be the inserted/deleted part.
+    // Whole replacements have distinct first and last graphemes.
+    let mut budget = 16 * (gap.len() + old.len() + new.len());
+    let mut furthest = 0;
+    let mut sticky = old.is_empty();
+    for (part, inserting) in [(old, false), (new, true)] {
+        for (i, cluster) in part.grapheme_indices(true) {
+            let unit = if left {
+                part.get(..i + cluster.len())?
+            } else {
+                part.get(i..)?
+            };
+            let whole = unit.len() == part.len();
+            if whole && !old.is_empty() && !new.is_empty() {
+                continue;
+            }
+            // Moving this part through the gap rotates it one byte at a
+            // time. Only count complete graphemes. For a folded part,
+            // require evidence of the repeated unit at the edit boundary.
+            let matched = if left {
+                matching(gap.bytes().rev(), unit.bytes().rev(), &mut budget)?
+            } else {
+                matching(gap.bytes(), unit.bytes(), &mut budget)?
+            };
+            if !whole && matched < unit.len().min(gap.len()) {
+                continue;
+            }
+            if matched > furthest {
+                furthest = matched;
+                sticky = inserting;
+            } else if matched == furthest && matched != 0 {
+                sticky |= inserting;
+            }
+            if furthest == gap.len() {
+                break;
+            }
         }
     }
-    let ahead = |at: usize| {
-        if at < len {
-            new.get(at)
-        } else {
-            base.get(end + at - len)
-        }
-    };
-    let mut right = 0;
-    while end + right < upper {
-        match (ahead(right), base.get(start + right)) {
-            (Some(x), Some(y)) if x == y => right += 1,
-            _ => break,
-        }
+    if furthest == 0 || furthest == gap.len() {
+        return Some((furthest, sticky));
     }
-    // A byte shift is a real placement only if both ends stay on character
-    // boundaries; two different emoji share their first bytes, for example.
-    let aligned =
-        |shift: &usize| text.is_char_boundary(start - shift) && text.is_char_boundary(end - shift);
-    let left = (0..=left).rev().find(aligned).unwrap_or(0);
-    let aligned =
-        |shift: &usize| text.is_char_boundary(start + shift) && text.is_char_boundary(end + shift);
-    let right = (0..=right).rev().find(aligned).unwrap_or(0);
-    (start - left, end + right)
+    let edges = gap.grapheme_indices(true).map(|(i, _)| i);
+    let aligned = if left {
+        edges.map(|i| gap.len() - i).find(|&n| n <= furthest)
+    } else {
+        edges.take_while(|&n| n <= furthest).last()
+    }
+    .unwrap_or(0);
+    Some((aligned, old.is_empty() || (sticky && aligned > 0)))
 }
 
-fn grapheme_floor(text: &str, mut at: usize) -> Option<usize> {
-    while !text.is_char_boundary(at) {
-        at = at.checked_sub(1)?;
+/// Cap comparisons across all possible folded parts, so periodic input
+/// cannot force quadratic work. Exhaustion leaves the conflict unresolved.
+fn matching(
+    gap: impl Iterator<Item = u8>,
+    unit: impl Iterator<Item = u8> + Clone,
+    budget: &mut usize,
+) -> Option<usize> {
+    let mut n = 0;
+    for (a, b) in gap.zip(unit.cycle()) {
+        *budget = budget.checked_sub(1)?;
+        if a != b {
+            break;
+        }
+        n += 1;
     }
-    let mut cursor = GraphemeCursor::new(at, text.len(), true);
-    if cursor.is_boundary(text, 0).ok()? {
-        return Some(at);
-    }
-    cursor.prev_boundary(text, 0).ok()?
-}
-
-fn grapheme_ceil(text: &str, mut at: usize) -> Option<usize> {
-    while !text.is_char_boundary(at) {
-        at += 1;
-    }
-    let mut cursor = GraphemeCursor::new(at, text.len(), true);
-    if cursor.is_boundary(text, 0).ok()? {
-        return Some(at);
-    }
-    cursor.next_boundary(text, 0).ok()?
+    Some(n)
 }
 
 /// Whether a grapheme belongs in a token: it starts with a letter, digit or `_`.
@@ -295,33 +304,40 @@ fn numeric(grapheme: &str) -> bool {
     grapheme.chars().next().is_some_and(char::is_numeric)
 }
 
-fn joins_digits(grapheme: &str) -> bool {
-    grapheme == "." || grapheme == ","
-}
-
-/// The tokens of `text` as sorted, disjoint byte ranges.
+/// The tokens of `text` as sorted, disjoint byte ranges. Treat the sign
+/// and decimal point of a numeric literal as part of the same value.
+/// This is a conservative text heuristic, independent of source language.
 fn tokens(text: &str) -> Vec<Range<usize>> {
     let mut out: Vec<Range<usize>> = Vec::new();
-    // Where a `.` or `,` that follows a digit at the end of a token ends.
-    let mut joiner = None;
-    let mut last_numeric = false;
-    for (at, grapheme) in text.grapheme_indices(true) {
-        let end = at + grapheme.len();
-        if wordish(grapheme) {
-            let digit = numeric(grapheme);
+    let mut iter = text.grapheme_indices(true).peekable();
+    let mut prev = "";
+    let mut prev_digit = false;
+    while let Some((at, g)) = iter.next() {
+        let end = at + g.len();
+        let sign = matches!(g, "-" | "+");
+        let decimal = g == ".";
+        let separator = decimal || g == ",";
+        let followed_by_digit =
+            (separator || sign) && iter.peek().is_some_and(|(_, next)| numeric(next));
+        let exponent = sign && matches!(prev, "e" | "E") && prev_digit;
+        let unary = !wordish(prev) && !matches!(prev, ")" | "]" | "}");
+        let signed_fraction = sign
+            && unary
+            && text
+                .get(end..)
+                .and_then(|tail| tail.strip_prefix('.'))
+                .and_then(|tail| tail.chars().next())
+                .is_some_and(char::is_numeric);
+        let join = followed_by_digit && ((separator && numeric(prev)) || exponent);
+        let prefix = signed_fraction || (followed_by_digit && unary && (sign || decimal));
+        if wordish(g) || join || prefix {
             match out.last_mut() {
-                Some(token) if token.end == at || (digit && joiner == Some(at)) => {
-                    token.end = end;
-                }
+                Some(token) if token.end == at => token.end = end,
                 _ => out.push(at..end),
             }
-            last_numeric = digit;
-            joiner = None;
-        } else {
-            let follows_digit = last_numeric && out.last().is_some_and(|token| token.end == at);
-            joiner = (follows_digit && joins_digits(grapheme)).then_some(end);
-            last_numeric = false;
         }
+        prev_digit = numeric(prev);
+        prev = g;
     }
     out
 }
@@ -357,14 +373,14 @@ fn sweep(claims: Vec<Claim<'_>>) -> Option<Vec<Claim<'_>>> {
 fn apply(base: &str, claims: &[Claim<'_>]) -> Option<String> {
     let mut out = String::with_capacity(base.len());
     let mut edges = Vec::new();
-    let mut seams = Vec::new();
+    let mut gaps = Vec::new();
     let mut at = 0;
-    let mut previous_end = None;
     for claim in claims {
-        if previous_end == Some(claim.span.start) {
-            let seam = out.len() + claim.span.start.checked_sub(at)?;
-            edges.push(seam);
-            seams.push(seam);
+        if !edges.is_empty() {
+            // A word in the result must not straddle two contributions,
+            // even if unchanged punctuation separates the edits in base.
+            let next = claim.changes.first()?.old.start;
+            gaps.push(out.len()..out.len() + next.checked_sub(at)?);
         }
         for change in &claim.changes {
             out.push_str(base.get(at..change.old.start)?);
@@ -373,7 +389,6 @@ fn apply(base: &str, claims: &[Claim<'_>]) -> Option<String> {
             edges.push(out.len());
             at = change.old.end;
         }
-        previous_end = Some(claim.span.end);
     }
     out.push_str(base.get(at..)?);
     // Check sorted output boundaries in one forward pass. Starting a
@@ -389,10 +404,12 @@ fn apply(base: &str, claims: &[Claim<'_>]) -> Option<String> {
             return None;
         }
     }
-    if !seams.is_empty() {
+    if !gaps.is_empty() {
         let result = tokens(&out);
-        if seams.iter().any(|&seam| inside(&result, seam).is_some()) {
-            return None;
+        for gap in gaps {
+            if inside(&result, gap.start).is_some_and(|word| gap.end < word.end) {
+                return None;
+            }
         }
     }
     Some(out)
@@ -571,6 +588,77 @@ mod tests {
     }
 
     #[test]
+    fn replacements_folded_with_a_sliding_edit_conflict() {
+        for (base, a, b) in [
+            ("a--b", "A-b", "a-+b"),
+            ("a--b", "AA-b", "a-+b"),
+            ("ab--c", "X---c", "ab-+c"),
+            ("a--b", "-b", "a-+b"),
+            ("a--b", "AA---b", "a-+b"),
+            ("a--b", "A---b", "a--!B"),
+            ("b--a", "b---AA", "b+-a"),
+            ("a-:-:b", "AAA-:b", "a-:+:b"),
+            ("é--b", "A-b", "é-+b"),
+            ("é--b", "A---b", "é-+b"),
+            ("a--b", "A-b", "a+-b"),
+            ("a--b", "A---b", "a+-b"),
+            ("a--b", "A---b", "a-+b"),
+            ("b--a", "b-A", "b+-a"),
+            ("b--a", "b-A", "b-+a"),
+            ("b--a", "b---A", "b+-a"),
+            ("b--a", "b---A", "b-+a"),
+            ("a\n-\n-\nb\n", "A\n-\nb\n", "a\n-\n+\nb\n"),
+            ("a\n-\n-\nb\n", "A\n-\n-\n-\nb\n", "a\n-\n+\nb\n"),
+            ("b\n-\n-\na\n", "b\n-\nA\n", "b\n+\n-\na\n"),
+            ("b\n-\n-\na\n", "b\n-\n-\n-\nA\n", "b\n+\n-\na\n"),
+        ] {
+            assert_eq!(merge(base, &[a, b]), None, "{base:?} {a:?} {b:?}");
+        }
+        // Without a repeated run the edits stay apart.
+        assert_eq!(merge("a-:b", &["A:b", "a-;b"]).as_deref(), Some("A;b"));
+    }
+
+    #[test]
+    fn repeated_folded_parts_exhaust_the_budget_without_guessing() {
+        let gap = format!("{}+", "-".repeat(4096));
+        let old = format!("a{}", "-".repeat(256));
+        assert_eq!(super::reach(&gap, &old, "A", false), None);
+    }
+
+    #[test]
+    fn shifts_keep_whole_graphemes() {
+        for (base, versions, expected) in [
+            (
+                "hello\r\nworld\r\n",
+                ["hello\nworld\r\n", "HELLO\r\nworld\r\n"],
+                "HELLO\nworld\r\n",
+            ),
+            (
+                "👩\u{200D}💻 hello\n",
+                ["👩\u{200D}🔬 hello\n", "👩\u{200D}💻 world\n"],
+                "👩\u{200D}🔬 world\n",
+            ),
+            ("🇩🇪 hello\n", ["🇫🇷 hello\n", "🇩🇪 world\n"], "🇫🇷 world\n"),
+            (
+                "e\u{301} hello\n",
+                ["a\u{301} hello\n", "e\u{301} world\n"],
+                "a\u{301} world\n",
+            ),
+            (
+                "hello e\u{301}\n",
+                ["world e\u{301}\n", "hello e\u{300}\n"],
+                "world e\u{300}\n",
+            ),
+        ] {
+            assert_eq!(
+                merge(base, &versions).as_deref(),
+                Some(expected),
+                "{base:?}"
+            );
+        }
+    }
+
+    #[test]
     fn unicode_changes_combine_at_grapheme_boundaries() {
         let base = "naïve café 😀 你好 世界\n";
         let out = merge(
@@ -685,6 +773,36 @@ mod tests {
             let refs: Vec<&str> = versions.iter().map(String::as_str).collect();
             assert_eq!(merge(&base, &refs), Some(expected.join(" ")));
         }
+    }
+
+    #[test]
+    fn adding_cr_to_a_line_ending_does_not_claim_the_preceding_word() {
+        let base = "hello\nworld";
+        assert_eq!(
+            merge(base, &["hello\r\nworld", "HELLO\nworld"]).as_deref(),
+            Some("HELLO\r\nworld")
+        );
+    }
+
+    #[test]
+    fn separate_drafts_cannot_synthesize_a_number() {
+        for (base, left, right) in [
+            ("1 . 2", "1. 2", "1 .2"),
+            ("1 , 2", "1, 2", "1 ,2"),
+            ("1+.-2", "1.-2", "1+.2"),
+            ("x = -10", "x = 10", "x = -20"),
+            ("x = -10", "x = +10", "x = -20"),
+            ("x = .5", "x = 5", "x = .8"),
+            ("x = -.5", "x = .5", "x = -.8"),
+            ("x = 1e-5", "x = 2e-5", "x = 1e-6"),
+        ] {
+            assert_eq!(merge(base, &[left, right]), None, "{base}");
+        }
+        assert_eq!(merge("1 . 2", &["1.2"]).as_deref(), Some("1.2"));
+        assert_eq!(
+            merge("x = -1, y = 2", &["x = -5, y = 2", "x = -1, y = 3"]).as_deref(),
+            Some("x = -5, y = 3")
+        );
     }
 
     #[test]

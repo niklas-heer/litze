@@ -48,20 +48,60 @@ pub(crate) fn compose(
     changes: &[Change],
     resolutions: &[Resolution],
 ) -> Result<Candidate, ComposeError> {
-    compose_in(base, changes, resolutions, false)
+    compose_in(base, changes, resolutions, Text::Off)
 }
 
 /// Like [`compose`] without decisions, but combines the contents of an
 /// ordinary edit-edit conflict with [`text::combine`] when it can.
 pub(crate) fn compose_text(base: &Snapshot, changes: &[Change]) -> Result<Candidate, ComposeError> {
-    compose_in(base, changes, &[], true)
+    compose_in(base, changes, &[], Text::Fresh)
 }
+
+/// Rebuilds a [`compose_text`] candidate with saved merged contents instead
+/// of [`text::combine`]. Succeeds only when the rebuilt identity is `expected`.
+pub(crate) fn replay_text(
+    base: &Snapshot,
+    changes: &[Change],
+    expected: CandidateId,
+    merged: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
+) -> Option<Candidate> {
+    compose_in(base, changes, &[], Text::Replay(merged))
+        .ok()
+        .filter(|candidate| candidate.id == expected)
+}
+
+/// Where the content of an ordinary edit-edit conflict comes from.
+enum Text<'f> {
+    /// Never combined: report the conflict.
+    Off,
+    /// Combined now with [`text::combine`].
+    Fresh,
+    /// Supplied by the caller for the file's final path.
+    Replay(&'f mut dyn FnMut(&str) -> Option<Vec<u8>>),
+}
+
+impl Text<'_> {
+    /// Only text composition pays for this pass, and only on contested files.
+    fn combined(self, base: &Snapshot, sides: &[Side<'_>]) -> Combined {
+        match self {
+            Text::Off => Combined::new(),
+            Text::Fresh => combine_edits(base, sides, &mut |stored, versions, _| {
+                text::combine(stored, versions)
+            }),
+            Text::Replay(merged) => combine_edits(base, sides, &mut |_, _, path| merged(path)),
+        }
+    }
+}
+
+/// Merges one file: the base content, the distinct new contents and the
+/// file's final path.
+type Combine<'c> = dyn FnMut(&[u8], &[&[u8]], &str) -> Option<Vec<u8>> + 'c;
 
 fn compose_in(
     base: &Snapshot,
     changes: &[Change],
     resolutions: &[Resolution],
-    text: bool,
+    text: Text<'_>,
 ) -> Result<Candidate, ComposeError> {
     if changes.is_empty() {
         return Err(ComposeError::Empty);
@@ -96,12 +136,7 @@ fn compose_in(
     }
     sides.sort_unstable_by_key(|(index, (_, op))| (op.file, *index));
     let sides: Vec<Side<'_>> = sides.into_iter().map(|(_, side)| side).collect();
-    // Only text composition pays for this pass, and only on contested files.
-    let combined = if text {
-        combine_edits(base, &sides)
-    } else {
-        Combined::new()
-    };
+    let combined = text.combined(base, &sides);
 
     let mut conflicts = Vec::new();
     let mut contested = BTreeSet::new();
@@ -216,10 +251,11 @@ fn merge_group<'a>(
 /// Text-combined contents of ordinary edit-edit conflicts, by file identity.
 type Combined = BTreeMap<FileId, (Blob, BlobId)>;
 
-/// Combines every ordinary edit-edit conflict that [`text::combine`] can
-/// merge: a base file that every side keeps at one path, written with
-/// different contents. Deletes, additions and disputed paths are left alone.
-fn combine_edits(base: &Snapshot, sides: &[Side<'_>]) -> Combined {
+/// Combines every ordinary edit-edit conflict that `combine` can merge: a
+/// base file that every side keeps at one path, written with different
+/// contents. Deletes, additions and disputed paths are left alone. `combine`
+/// receives the base content, the distinct new contents and the final path.
+fn combine_edits(base: &Snapshot, sides: &[Side<'_>], combine: &mut Combine<'_>) -> Combined {
     let mut combined = Combined::new();
     for group in sides.chunk_by(|(_, a), (_, b)| a.file == b.file) {
         let Some(((_, first), [_, ..])) = group.split_first() else {
@@ -244,7 +280,7 @@ fn combine_edits(base: &Snapshot, sides: &[Side<'_>]) -> Combined {
         contents.sort_unstable_by_key(|(_, blob_id)| *blob_id);
         contents.dedup_by_key(|(_, blob_id)| *blob_id);
         let versions: Vec<&[u8]> = contents.iter().map(|(blob, _)| blob.as_ref()).collect();
-        if let Some(bytes) = text::combine(&stored.blob, &versions) {
+        if let Some(bytes) = combine(&stored.blob, &versions, merge.merged_path()) {
             let blob_id = BlobId::of(&bytes);
             combined.insert(first.file, (Blob::from(bytes), blob_id));
         }

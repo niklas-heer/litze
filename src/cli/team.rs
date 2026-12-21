@@ -49,7 +49,7 @@ use std::path::{Path, PathBuf};
 
 use litze::{
     BlobId, Candidate, CandidateId, Change, ComposeError, Conflict, Edit, RevisionId, Snapshot,
-    TreeId, compose_text,
+    TreeId, compose_text, replay_text,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -75,7 +75,13 @@ const REVIEWS: &str = "reviews";
 const BLOBS: &str = "blobs";
 const SESSION_FILE: &str = "session.json";
 const REVIEW_FILE: &str = "review.json";
-const FORMAT: u32 = 2;
+const SESSION_FORMAT: u32 = 2;
+/// Reviews whose result is the plain composition of their inputs.
+const REVIEW_FORMAT: u32 = 2;
+/// Reviews that combined text edits. Their saved result is replayed, never
+/// recombined, so later merge rules cannot change them. Format 2 reviews
+/// that combined text are read the same way.
+const TEXT_REVIEW_FORMAT: u32 = 3;
 /// Change name for `--from` files. Agent names start with a letter or digit,
 /// so it never collides with one.
 const BORROWED: &str = "~from";
@@ -291,7 +297,7 @@ fn save_base(
         base.insert(path.clone(), entry);
     }
     let mut record = SessionRecord {
-        format: FORMAT,
+        format: SESSION_FORMAT,
         repo,
         commit: commit.to_string(),
         base_tree: snapshot_of(tree).tree_id(),
@@ -483,7 +489,7 @@ fn review_record(
         });
     }
     let mut record = ReviewRecord {
-        format: FORMAT,
+        format: REVIEW_FORMAT,
         session: session.record.identity,
         review: review.to_string(),
         commit: session.record.commit.clone(),
@@ -494,6 +500,9 @@ fn review_record(
         result: session.store.put_edits(&composed.result)?,
         identity: Digest::UNSET,
     };
+    if !record.combined_paths().is_empty() {
+        record.format = TEXT_REVIEW_FORMAT;
+    }
     record.identity = identity::review(&record);
     Ok(record)
 }
@@ -635,6 +644,56 @@ struct Composed {
 
 /// Composes the inputs with Litze. Conflicts are errors: nothing is chosen.
 fn compose_inputs(base: &Tree, snapshot: &Snapshot, inputs: &Inputs) -> io::Result<Composed> {
+    let (changes, revisions, borrowed) = changes_of(snapshot, inputs)?;
+    let candidate = match compose_text(snapshot, &changes) {
+        Ok(candidate) => candidate,
+        Err(ComposeError::Conflicts(conflicts)) => return Err(conflict_error(&conflicts)),
+        Err(err) => return Err(invalid(format!("cannot compose: {err}"))),
+    };
+    finish_composed(&candidate, base, inputs, revisions, &borrowed)
+}
+
+/// Rebuilds a saved review's candidate from its inputs without combining
+/// text again: each combined file takes its merged bytes from the saved
+/// result, read through the verifying store. Succeeds only when the
+/// rebuilt candidate is the recorded one, which binds every input and
+/// every merged content.
+fn replay_inputs(
+    base: &Tree,
+    snapshot: &Snapshot,
+    inputs: &Inputs,
+    record: &ReviewRecord,
+    store: &Store,
+) -> io::Result<Composed> {
+    let (changes, revisions, borrowed) = changes_of(snapshot, inputs)?;
+    let mut failure = None;
+    let candidate = replay_text(snapshot, &changes, record.candidate, |path| {
+        match record.result.get(path) {
+            Some(EditRecord::Write { blob, .. }) => match store.get(blob) {
+                Ok(bytes) => Some(bytes),
+                Err(err) => {
+                    failure.get_or_insert(err);
+                    None
+                }
+            },
+            _ => None,
+        }
+    });
+    if let Some(err) = failure {
+        return Err(err);
+    }
+    let candidate =
+        candidate.ok_or_else(|| invalid("the rebuilt candidate differs from the recorded one"))?;
+    finish_composed(&candidate, base, inputs, revisions, &borrowed)
+}
+
+/// Each input as a Litze change sorted by name, each agent's revision in
+/// input order and the `--from` edits.
+#[allow(clippy::type_complexity)]
+fn changes_of(
+    snapshot: &Snapshot,
+    inputs: &Inputs,
+) -> io::Result<(Vec<Change>, Vec<(String, RevisionId)>, Edits)> {
     let mut changes = Vec::new();
     let mut revisions = Vec::new();
     for (name, edits) in &inputs.agents {
@@ -651,14 +710,19 @@ fn compose_inputs(base: &Tree, snapshot: &Snapshot, inputs: &Inputs) -> io::Resu
         changes.push(change_of(snapshot, BORROWED, &borrowed)?);
     }
     changes.sort_by(|a, b| a.name().cmp(b.name()));
-    let candidate = match compose_text(snapshot, &changes) {
-        Ok(candidate) => candidate,
-        Err(ComposeError::Conflicts(conflicts)) => return Err(conflict_error(&conflicts)),
-        Err(err) => return Err(invalid(format!("cannot compose: {err}"))),
-    };
+    Ok((changes, revisions, borrowed))
+}
+
+fn finish_composed(
+    candidate: &Candidate,
+    base: &Tree,
+    inputs: &Inputs,
+    revisions: Vec<(String, RevisionId)>,
+    borrowed: &Edits,
+) -> io::Result<Composed> {
     let mut sources: Vec<&Edits> = inputs.agents.iter().map(|(_, edits)| edits).collect();
-    sources.push(&borrowed);
-    let result = result_edits(&candidate, base, &sources)?;
+    sources.push(borrowed);
+    let result = result_edits(candidate, base, &sources)?;
     Ok(Composed {
         candidate: candidate.id(),
         revisions,
@@ -1010,10 +1074,13 @@ impl Session {
             )));
         }
         let record: SessionRecord = read_json(&file)?;
-        if record.format != FORMAT {
+        if record.format != SESSION_FORMAT {
             return Err(corrupt(
                 &file,
-                format!("format {} is not supported, only {FORMAT}", record.format),
+                format!(
+                    "format {} is not supported, only {SESSION_FORMAT}",
+                    record.format
+                ),
             ));
         }
         if identity::session(&record) != record.identity {
@@ -1119,14 +1186,19 @@ fn load_review(
     }
     let record: ReviewRecord = read_json(&file)?;
     let bad = |message: String| corrupt(&file, message);
-    if record.format != FORMAT {
+    if record.format != REVIEW_FORMAT && record.format != TEXT_REVIEW_FORMAT {
         return Err(bad(format!(
-            "format {} is not supported, only {FORMAT}",
+            "format {} is not supported, only {REVIEW_FORMAT} and {TEXT_REVIEW_FORMAT}",
             record.format
         )));
     }
     if identity::review(&record) != record.identity {
         return Err(bad("its identity does not match its contents".into()));
+    }
+    if record.format == TEXT_REVIEW_FORMAT && record.combined_paths().is_empty() {
+        return Err(bad(format!(
+            "format {TEXT_REVIEW_FORMAT} needs combined text edits"
+        )));
     }
     if record.session != session.record.identity
         || record.review != review
@@ -1172,7 +1244,7 @@ fn load_review(
             },
         });
     }
-    let composed = compose_inputs(base, snapshot, &inputs)
+    let composed = replay_inputs(base, snapshot, &inputs, &record, &session.store)
         .map_err(|err| bad(format!("its inputs no longer compose: {err}")))?;
     let revisions_match = composed
         .revisions
@@ -1650,6 +1722,154 @@ mod tests {
                 "{from}"
             );
         }
+        Ok(())
+    }
+
+    /// A session with a five-line file `f` and agents `one` and `two`, each
+    /// editing a different line of it.
+    fn text_session(dir: &Path) -> io::Result<(Session, Tree, Snapshot, Inputs)> {
+        let base = tree(&[("f", "1\n2\n3\n4\n5\n"), ("g", "g\n")]);
+        let root = dir.join("s");
+        create_private_dir(&root)?;
+        populate(
+            &root,
+            "/repo".into(),
+            &"a".repeat(40),
+            &base,
+            &["one", "two"],
+        )?;
+        let session = Session::open(&root)?;
+        let (base, snapshot) = session.base()?;
+        let inputs = agents(vec![
+            ("one", edits(&[("f", Some(file("x\n2\n3\n4\n5\n", false)))])),
+            ("two", edits(&[("f", Some(file("1\n2\n3\n4\ny\n", false)))])),
+        ]);
+        Ok((session, base, snapshot, inputs))
+    }
+
+    /// Rewrites a saved review and gives it a matching identity, as a writer
+    /// of that format would have.
+    fn rewrite(
+        session: &Session,
+        review: &str,
+        change: impl FnOnce(&mut ReviewRecord),
+    ) -> io::Result<()> {
+        let path = session.meta().join(REVIEWS).join(review).join(REVIEW_FILE);
+        let mut record: ReviewRecord = read_json(&path)?;
+        change(&mut record);
+        record.identity = identity::review(&record);
+        fs::write(
+            &path,
+            serde_json::to_vec_pretty(&record).map_err(io::Error::other)?,
+        )
+    }
+
+    #[test]
+    fn combined_reviews_replay_their_saved_result() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (session, base, snapshot, inputs) = text_session(dir.path())?;
+        let composed = compose_inputs(&base, &snapshot, &inputs)?;
+        let saved = save_review(&session, "text", &base, &inputs, &composed)?;
+        assert_eq!(saved.format, TEXT_REVIEW_FORMAT);
+        assert_eq!(saved.combined_paths(), BTreeSet::from(["f"]));
+        let frozen = load_review(&session, &base, &snapshot, "text")?;
+        assert_eq!(frozen.candidate, composed.candidate);
+        assert_eq!(frozen.result, composed.result);
+        let merged = file("x\n2\n3\n4\ny\n", false);
+        assert_eq!(frozen.result.get("f"), Some(&Some(merged)));
+
+        // Reviews without combined text and sessions keep format 2.
+        let plain = agents(vec![("one", edits(&[("g", Some(file("G\n", false)))]))]);
+        let composed = compose_inputs(&base, &snapshot, &plain)?;
+        let saved = save_review(&session, "plain", &base, &plain, &composed)?;
+        assert_eq!(saved.format, REVIEW_FORMAT);
+        assert_eq!(session.record.format, SESSION_FORMAT);
+        load_review(&session, &base, &snapshot, "plain")?;
+        rewrite(&session, "plain", |record| {
+            record.format = TEXT_REVIEW_FORMAT;
+        })?;
+        let err = load_review(&session, &base, &snapshot, "plain").err();
+        assert!(err.is_some_and(|err| err.to_string().contains("combined")));
+        Ok(())
+    }
+
+    #[test]
+    fn format_2_combined_reviews_still_load() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (session, base, snapshot, inputs) = text_session(dir.path())?;
+        let composed = compose_inputs(&base, &snapshot, &inputs)?;
+        save_review(&session, "old", &base, &inputs, &composed)?;
+        // What a writer before format 3 saved for the same work.
+        rewrite(&session, "old", |record| record.format = REVIEW_FORMAT)?;
+        let frozen = load_review(&session, &base, &snapshot, "old")?;
+        assert_eq!(frozen.record.format, REVIEW_FORMAT);
+        assert_eq!(frozen.result, composed.result);
+        rewrite(&session, "old", |record| record.format = 1)?;
+        assert!(load_review(&session, &base, &snapshot, "old").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn replay_refuses_damaged_or_mismatched_records() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (session, base, snapshot, inputs) = text_session(dir.path())?;
+        let composed = compose_inputs(&base, &snapshot, &inputs)?;
+        save_review(&session, "r", &base, &inputs, &composed)?;
+        let file_of = |name: &str| session.meta().join(REVIEWS).join(name).join(REVIEW_FILE);
+        let original = fs::read(file_of("r"))?;
+        let restore = || fs::write(file_of("r"), &original);
+        let other = session.store.put(b"x\n2\nz\n4\ny\n")?;
+
+        // A different merged result, recorded consistently.
+        rewrite(&session, "r", |record| {
+            record.result.insert(
+                "f".into(),
+                EditRecord::Write {
+                    blob: other,
+                    executable: false,
+                },
+            );
+        })?;
+        let err = load_review(&session, &base, &snapshot, "r").err();
+        assert!(err.is_some_and(|err| err.to_string().contains("candidate differs")));
+
+        // An input that no longer matches its revision and the candidate.
+        restore()?;
+        rewrite(&session, "r", |record| {
+            if let Some(agent) = record.agents.get_mut(1) {
+                agent.edits.insert(
+                    "f".into(),
+                    EditRecord::Write {
+                        blob: other,
+                        executable: false,
+                    },
+                );
+            }
+        })?;
+        assert!(load_review(&session, &base, &snapshot, "r").is_err());
+
+        // Another expected candidate.
+        restore()?;
+        let plain = CandidateId::for_snapshot(&snapshot);
+        rewrite(&session, "r", |record| record.candidate = plain)?;
+        assert!(load_review(&session, &base, &snapshot, "r").is_err());
+
+        // A merged mode that differs from the base file's mode.
+        restore()?;
+        rewrite(&session, "r", |record| {
+            if let Some(EditRecord::Write { executable, .. }) = record.result.get_mut("f") {
+                *executable = true;
+            }
+        })?;
+        assert!(load_review(&session, &base, &snapshot, "r").is_err());
+
+        // Damaged bytes of the merged result.
+        restore()?;
+        load_review(&session, &base, &snapshot, "r")?;
+        let merged = BlobId::of(b"x\n2\n3\n4\ny\n");
+        fs::write(session.store.dir.join(merged.to_string()), b"damaged")?;
+        let err = load_review(&session, &base, &snapshot, "r").err();
+        assert!(err.is_some_and(|err| err.to_string().contains("does not match its name")));
         Ok(())
     }
 

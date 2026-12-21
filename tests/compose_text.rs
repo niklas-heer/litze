@@ -8,8 +8,8 @@
 )]
 
 use litze::{
-    Change, ComposeError, Conflict, ConflictKind, Snapshot, View, compose, compose_text,
-    compose_with,
+    CandidateId, Change, ComposeError, Conflict, ConflictKind, Snapshot, View, compose,
+    compose_text, compose_with, replay_text,
 };
 
 const LINES: &str = "one\ntwo\nthree\nfour\nfive\n";
@@ -292,4 +292,116 @@ fn a_combined_file_still_collides_at_its_final_path() {
         assert_eq!(text[0].kind, ConflictKind::Collision);
         assert_eq!(text[0].path, "g.txt");
     }
+}
+
+#[test]
+fn replay_rebuilds_a_combined_candidate_from_saved_bytes() {
+    let base = base();
+    let mut a = base.fork("a");
+    a.rename("f.txt", "moved.txt").unwrap();
+    a.write("moved.txt", with_line(0, "ONE"));
+    let b = edit(&base, "b", "f.txt", &with_line(4, "FIVE"));
+    let changes = [a.change(), b];
+    let reference = compose_text(&base, &changes).unwrap();
+    let saved = reference.materialize().read("moved.txt").unwrap().to_vec();
+
+    for order in permutations(&changes) {
+        let mut asked = Vec::new();
+        let replayed = replay_text(&base, &order, reference.id(), |path| {
+            asked.push(path.to_string());
+            Some(saved.clone())
+        })
+        .unwrap();
+        assert_eq!(asked, ["moved.txt"]);
+        assert_eq!(replayed.id(), reference.id());
+        assert_eq!(replayed.materialize(), reference.materialize());
+        assert_eq!(replayed.decisions(), reference.decisions());
+    }
+}
+
+#[test]
+fn replay_refuses_other_bytes_inputs_or_identities() {
+    let base = base();
+    let a = edit(&base, "a", "f.txt", &with_line(0, "ONE"));
+    let b = edit(&base, "b", "f.txt", &with_line(4, "FIVE"));
+    let reference = compose_text(&base, &[a.clone(), b.clone()]).unwrap();
+    let saved = reference.materialize().read("f.txt").unwrap().to_vec();
+    let id = reference.id();
+    let replay = |changes: &[Change], expected: CandidateId, bytes: Option<&[u8]>| {
+        replay_text(&base, changes, expected, |_| bytes.map(<[u8]>::to_vec))
+    };
+    assert!(replay(&[a.clone(), b.clone()], id, Some(&saved)).is_some());
+    // Damaged or different merged bytes.
+    assert!(replay(&[a.clone(), b.clone()], id, Some(b"ONE\n")).is_none());
+    // No saved bytes: the edit-edit conflict remains.
+    assert!(replay(&[a.clone(), b.clone()], id, None).is_none());
+    // Different inputs that the saved bytes would still satisfy.
+    let other = edit(&base, "b", "f.txt", &with_line(3, "FOUR"));
+    assert!(replay(&[a.clone(), other], id, Some(&saved)).is_none());
+    assert!(replay(std::slice::from_ref(&a), id, Some(&saved)).is_none());
+    // Another expected identity, including the plain one of a decision.
+    let conflict = conflicts(compose(&base, &[a.clone(), b.clone()]).unwrap_err()).remove(0);
+    let chosen = compose_with(
+        &base,
+        &[a.clone(), b.clone()],
+        &[conflict.choose("a").unwrap()],
+    )
+    .unwrap();
+    assert!(replay(&[a.clone(), b.clone()], chosen.id(), Some(&saved)).is_none());
+    assert!(replay(&[a, b], CandidateId::for_snapshot(&base), Some(&saved)).is_none());
+}
+
+#[test]
+fn replay_of_a_clean_composition_never_asks_for_bytes() {
+    let base = base();
+    let changes = [
+        edit(&base, "a", "f.txt", &with_line(0, "ONE")),
+        edit(&base, "b", "other.txt", "OTHER\n"),
+    ];
+    let plain = compose(&base, &changes).unwrap();
+    let replayed = replay_text(&base, &changes, plain.id(), |path| {
+        panic!("asked for {path}")
+    })
+    .unwrap();
+    assert_eq!(replayed.id(), plain.id());
+    assert_eq!(replayed.materialize(), plain.materialize());
+
+    // Other conflicts are never offered to the callback.
+    let deleted = {
+        let mut ws = base.fork("b");
+        ws.delete("f.txt").unwrap();
+        ws.change()
+    };
+    let changes = [edit(&base, "a", "f.txt", &with_line(0, "ONE")), deleted];
+    assert!(
+        replay_text(&base, &changes, plain.id(), |path| panic!(
+            "asked for {path}"
+        ))
+        .is_none()
+    );
+}
+
+#[test]
+fn replay_preserves_a_review_that_newer_merge_rules_would_refuse() {
+    // Captured by litze try at 19ecb85. That build treated the sign
+    // and magnitude as separate edits and froze x = 20.
+    let saved: CandidateId = "7bb0d30f10f9ef18f3131d49213de5722ef071ac831097f430a33521157e1d75"
+        .parse()
+        .unwrap();
+    let base = Snapshot::new([("settings", "x = -10\n")]);
+    let changes = [
+        edit(&base, "aaa", "settings", "x = 10\n"),
+        edit(&base, "bbb", "settings", "x = -20\n"),
+    ];
+    assert!(matches!(
+        compose_text(&base, &changes),
+        Err(ComposeError::Conflicts(_))
+    ));
+    let replayed = replay_text(&base, &changes, saved, |path| {
+        assert_eq!(path, "settings");
+        Some(b"x = 20\n".to_vec())
+    })
+    .unwrap();
+    assert_eq!(replayed.id(), saved);
+    assert_eq!(replayed.read("settings"), Some(&b"x = 20\n"[..]));
 }
