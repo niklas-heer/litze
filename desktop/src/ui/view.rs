@@ -824,7 +824,22 @@ fn diff_line(t: &Theme, line: &Line) -> El {
             .font(rune::TextStyle::new(12.0, 650.0).mono())
             .color(ink)
     } else {
-        text(line.text.clone()).font(mono(12.0)).color(ink)
+        let mark = match line.kind {
+            Kind::Added => t.add_mark,
+            _ => t.del_mark,
+        };
+        // Changed characters get a stronger fill and full-contrast ink on top of the line colour.
+        let spans: Vec<rune::Span> = line
+            .marks
+            .iter()
+            .map(|m| rune::Span::new(m.start, m.end).bg(mark, 0.0).color(t.ink))
+            .collect();
+        let body = text(line.text.clone()).font(mono(12.0)).color(ink);
+        if spans.is_empty() {
+            body
+        } else {
+            body.spans(spans)
+        }
     };
     row()
         .h(ROW_H)

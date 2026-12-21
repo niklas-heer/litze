@@ -25,6 +25,9 @@ pub struct Theme {
     pub fail_bg: Color,
     pub add_bg: Color,
     pub del_bg: Color,
+    /// Behind the changed characters inside an added or removed line.
+    pub add_mark: Color,
+    pub del_mark: Color,
     pub hunk_bg: Color,
 }
 
@@ -54,6 +57,8 @@ pub fn theme() -> Theme {
         fail_bg: c("#fbe6df"),
         add_bg: c("#e9f3e4"),
         del_bg: c("#fbe9e3"),
+        add_mark: c("#b5dcaa"),
+        del_mark: c("#f5bfae"),
         hunk_bg: c("#eef1fa"),
     }
 }

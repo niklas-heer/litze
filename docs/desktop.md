@@ -37,6 +37,17 @@ another draft. The patch still shows the version that ran.
 Closing the demo removes both temporary projects, the reviews and the
 agent directories. Keep your own work outside the demo.
 
+## Spot a one-letter edit
+
+In the demo, select just **shortcuts** and freeze it as `keys`. Open the
+review. Look for the highlighted `F` and `K` inside the shortcut hint.
+You can see that the agent changed the label while the binding still
+needs work. Keep that draft separate from the panel.
+
+Litze highlights matching blocks of removed and added lines. A large
+rewrite may show only line colours. For exact positions or invisible
+characters, use [the text diff commands](agents.md#see-the-exact-text-that-changed).
+
 ## Use your own project
 
 From the Litze source directory, run `mise run desktop`. Start with a

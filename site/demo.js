@@ -26,7 +26,7 @@
       file: "src/keys.rs",
       cls: "c-keys",
       start: 1,
-      drafts: ["Adds a Ctrl+K hint", "Closes the panel on Esc", "Moves through hits with arrow keys"],
+      drafts: ["Changes the hint from Ctrl+F to Ctrl+K", "Closes the panel on Esc", "Moves through hits with arrow keys"],
     },
   ];
   const INITIAL = ["api", "ui"];
