@@ -47,8 +47,10 @@
 
 pub mod diagnosis;
 pub mod id;
+mod inspect;
 mod merge;
 pub mod record;
+pub mod text;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -57,6 +59,7 @@ use std::sync::Arc;
 pub use id::{
     BlobId, CandidateId, ChangeId, ConflictId, DecisionId, EvidenceId, FileId, RevisionId, TreeId,
 };
+pub use inspect::TextDiff;
 pub use record::{Content, RecordError, ResolutionRecord, RevisionRecord, SnapshotRecord};
 
 use id::{Encoder, context, tag};
@@ -1132,7 +1135,7 @@ pub struct Candidate {
     revisions: Vec<RevisionId>,
     decisions: Vec<DecisionId>,
     edits: BTreeMap<Arc<str>, Edit>,
-    /// Every written file with its identity, one entry per write edit.
+    /// Every written file with its identity, sorted by file ID for text inspection.
     placed: Vec<(Arc<str>, Stored)>,
 }
 

@@ -48,6 +48,8 @@ todo = "deny"
 unimplemented = "deny"
 
 [dependencies]
+similar = { version = "2.7.0", default-features = false }
+unicode-segmentation = "1.14.0"
 ignore = "0.4.24"
 tempfile = "3.27"
 blake3 = "1.8.9"
