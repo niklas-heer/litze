@@ -34,11 +34,20 @@ impl<'a> TextDiff<'a> {
     /// a NUL or invalid UTF-8. Use [`text::edits`] for arbitrary strings.
     #[must_use]
     pub fn between(before: &'a [u8], after: &'a [u8]) -> Option<Self> {
-        if before.contains(&0) || after.contains(&0) {
-            return None;
+        let text = |bytes| {
+            std::str::from_utf8(bytes)
+                .ok()
+                .filter(|s| !s.contains('\0'))
+        };
+        let before = text(before)?;
+        if before.as_bytes() == after {
+            return Some(Self {
+                before,
+                after: before,
+                edits: Vec::new(),
+            });
         }
-        let before = std::str::from_utf8(before).ok()?;
-        let after = std::str::from_utf8(after).ok()?;
+        let after = text(after)?;
         Some(Self {
             before,
             after,

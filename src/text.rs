@@ -36,8 +36,10 @@
 //! # Limits
 //!
 //! For inputs over [`INDEX_BYTES`] combined, strip shared ends before
-//! indexing. If the middle still exceeds that bound, return it as one
-//! replacement. A Myers comparison runs only
+//! indexing. If the middle still exceeds that bound, scan corresponding
+//! lines for sparse changes. On long lines, try corresponding graphemes.
+//! Dense or shifted rewrites can become one wider replacement.
+//! A Myers comparison runs only
 //! on at most [`MYERS_TOKEN_LIMIT`] tokens (both sides together) and is
 //! charged the square of that size against a per-call budget of
 //! [`WORK_LIMIT`] units. Anchoring passes are charged their size and nest at
@@ -83,7 +85,7 @@ pub struct Edit {
 }
 
 /// Maximum combined byte length of a changed region to index in memory.
-/// Larger regions use [`changed_span`] after stripping the shared ends.
+/// Larger regions use streaming comparisons after stripping the shared ends.
 pub const INDEX_BYTES: usize = 2 * 1024 * 1024;
 
 /// The smallest single replacement that covers the differences, preferring
@@ -114,8 +116,8 @@ pub fn changed_span(before: &str, after: &str) -> Option<Edit> {
     // a long sequence of regional indicators for every possible split.
     let mut suffix = 0;
     if shared > 0 {
-        let mut b = suffix_lengths(after, shared).peekable();
-        for n in suffix_lengths(before, shared) {
+        let mut b = suffix_lengths(after.get(start..)?, shared).peekable();
+        for n in suffix_lengths(before.get(start..)?, shared) {
             while b.peek().is_some_and(|&len| len > n) {
                 b.next();
             }
@@ -147,6 +149,81 @@ fn suffix_lengths(text: &str, limit: usize) -> impl Iterator<Item = usize> + '_ 
 /// its limits.
 #[must_use]
 pub fn edits(before: &str, after: &str) -> Vec<Edit> {
+    let changes = compare(before, after);
+    if !changes.iter().any(oversized) {
+        return changes;
+    }
+    let mut out = Vec::new();
+    for change in changes {
+        if oversized(&change) {
+            if let Some(parts) = sparse(before, after, &change) {
+                out.extend(parts);
+                continue;
+            }
+        }
+        out.push(change);
+    }
+    out
+}
+
+fn oversized(change: &Edit) -> bool {
+    !change.old.is_empty()
+        && !change.new.is_empty()
+        && change.old.len().saturating_add(change.new.len()) > MYERS_TOKEN_LIMIT
+}
+
+// When alignment would cost too much, compare in lockstep. Only keep the
+// result for sparse substitutions. A shifted or heavily rewritten sequence
+// would otherwise produce a misleading trail of accidental matches.
+fn sparse(before: &str, after: &str, whole: &Edit) -> Option<Vec<Edit>> {
+    fn scan<'a>(
+        left: impl Iterator<Item = &'a str>,
+        right: impl Iterator<Item = &'a str>,
+        whole: &Edit,
+    ) -> Option<Vec<Edit>> {
+        let (mut i, mut j) = (whole.old.start, whole.new.start);
+        let mut parts: Vec<Edit> = Vec::new();
+        let (mut count, mut changed) = (0usize, 0usize);
+        for (x, y) in left.zip(right) {
+            count += 1;
+            if x != y {
+                changed += 1;
+                if changed > MYERS_TOKEN_LIMIT {
+                    return None;
+                }
+                if let Some(last) = parts.last_mut().filter(|last| last.old.end == i) {
+                    last.old.end += x.len();
+                    last.new.end += y.len();
+                } else {
+                    parts.push(Edit {
+                        old: i..i + x.len(),
+                        new: j..j + y.len(),
+                    });
+                }
+            }
+            i += x.len();
+            j += y.len();
+        }
+        if i != whole.old.end || j != whole.new.end || parts.len() < 2 || changed > count / 8 {
+            return None;
+        }
+        Some(parts)
+    }
+
+    let a = before.get(whole.old.clone())?;
+    let b = after.get(whole.new.clone())?;
+    if let Some(mut lines) = scan(a.split_inclusive('\n'), b.split_inclusive('\n'), whole) {
+        for line in &mut lines {
+            let inner = changed_span(before.get(line.old.clone())?, after.get(line.new.clone())?)?;
+            line.old = line.old.start + inner.old.start..line.old.start + inner.old.end;
+            line.new = line.new.start + inner.new.start..line.new.start + inner.new.end;
+        }
+        return Some(lines);
+    }
+    scan(a.graphemes(true), b.graphemes(true), whole)
+}
+
+fn compare(before: &str, after: &str) -> Vec<Edit> {
     if before == after {
         return Vec::new();
     }
@@ -166,7 +243,7 @@ pub fn edits(before: &str, after: &str) -> Vec<Edit> {
         let (Some(a), Some(b)) = (before.get(span.old.clone()), after.get(span.new.clone())) else {
             return vec![span];
         };
-        let mut parts = edits(a, b);
+        let mut parts = compare(a, b);
         for part in &mut parts {
             part.old = part.old.start + span.old.start..part.old.end + span.old.start;
             part.new = part.new.start + span.new.start..part.new.end + span.new.start;
@@ -370,6 +447,11 @@ impl<'t> Graphemes<'t> {
             match words.last_mut() {
                 Some(word) if class == last && class != Class::Other => word.end = index + 1,
                 _ => words.push(index..index + 1),
+            }
+            // One extra token signals that Myers cannot run. Neither
+            // this list nor the rest of the tokens will be needed then.
+            if words.len() > MYERS_TOKEN_LIMIT {
+                break;
             }
             last = class;
         }
@@ -768,18 +850,14 @@ impl Differ<'_> {
     }
 }
 
-/// Merge neighbouring spans whose unchanged gap is no longer than either of
-/// them, so incidental single-letter matches do not fragment a replacement.
+/// Only fold an incidental single-letter match next to an insertion or
+/// deletion. Keep longer stretches of unchanged code out of the edit.
 fn fold_short_matches(spans: Vec<Span>) -> Vec<Span> {
-    fn size(span: &Span) -> usize {
-        span.old.len().max(span.new.len())
-    }
     let mut folded: Vec<Span> = Vec::with_capacity(spans.len());
     for mut span in spans {
         while let Some(last) = folded.last() {
             let gap = span.old.start - last.old.end;
-            if gap > size(last)
-                || gap > size(&span)
+            if gap > 1
                 || (!last.old.is_empty()
                     && !last.new.is_empty()
                     && !span.old.is_empty()

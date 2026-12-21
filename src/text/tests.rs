@@ -234,26 +234,23 @@ fn rewritten_block_with_equal_line_counts_is_compared_line_by_line() {
 }
 
 #[test]
-fn oversized_line_falls_back_to_one_trimmed_edit() {
-    // One long line with two distant changes and more words than one Myers
-    // comparison may take: the edit spans both changes but is still trimmed.
-    let words = MYERS_TOKEN_LIMIT;
-    let body = "ab ".repeat(words);
-    let before = format!("X{body}Y");
-    let after = format!("Z{body}W");
-    assert_eq!(
-        check(&before, &after),
-        vec![Edit {
-            old: 0..before.len(),
-            new: 0..after.len()
-        }]
-    );
+fn oversized_lines_preserve_sparse_substitutions() {
+    let body = "ab ".repeat(MYERS_TOKEN_LIMIT);
     let before = format!("k{body}X{body}Y{body}");
     let after = format!("k{body}Z{body}W{body}");
-    let found = check(&before, &after);
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[0].old.start, 1 + body.len());
-    assert_eq!(found[0].old.end, before.len() - body.len());
+    assert_eq!(pairs(&before, &after), [p("X", "Z"), p("Y", "W")]);
+    let body = "return query;\r\n".repeat(90_000);
+    let before = format!("old label\n{body}end 1");
+    let after = format!("longer label\n{body}end 2");
+    let found = edits(&before, &after);
+    assert_eq!(
+        changed(&before, &after, &found),
+        [("old", "longer"), ("1", "2")]
+    );
+    assert_eq!(
+        replay(&before, &after, &found).as_deref(),
+        Ok(after.as_str())
+    );
 }
 
 #[test]
@@ -506,4 +503,16 @@ fn common_ends_respect_boundaries_in_both_inputs() {
             check(a, b)
         );
     }
+}
+
+#[test]
+fn separate_insertions_preserve_the_code_between_them() {
+    let keep = "let keep_me = compute_important_value(alpha, beta, gamma, delta); ";
+    let prefix = "let selection = choose(active_project, query, options, ranking, sources); ";
+    let suffix = "let results = filter(selection, history, priorities, current_workspace); ";
+    let before = format!("{{ {keep}}}");
+    let after = format!("{{ {prefix}{keep}{suffix}}}");
+    let changes = check(&before, &after);
+    assert_eq!(changes.len(), 2);
+    assert!(changes.iter().all(|edit| edit.old.is_empty()));
 }
