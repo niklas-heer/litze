@@ -20,6 +20,18 @@ An agent’s next edit stays in its own workspace.
 [Documentation](https://litze.nheer.io/docs/) ·
 [Vision](docs/vision.md) · [Install the developer preview](docs/release.md#install-from-source)
 
+## Try the desktop app on main
+
+Run `mise run desktop-demo` from the default branch. The window opens
+a working search app’s first review. Compare the saved code with the
+agents’ newer drafts, try another combination or apply the first one.
+Everything lives in temporary projects until you close the demo.
+
+Run `mise run desktop` for your own projects. [The desktop guide](docs/desktop.md)
+walks through setup, borrowing a file and continuing after a commit.
+The desktop app and the commands below for continuing work are still
+in development. Preview 1 includes the original CLI workflow.
+
 ## Give each agent a directory
 
 Try [v0.1.0-preview.1](https://github.com/niklas-heer/litze/releases/tag/v0.1.0-preview.1)
@@ -90,7 +102,25 @@ and the shortcuts stay where they were. You still decide what to commit.
 
 [Read the workspace guide](docs/agents.md) before trying this on real work.
 The preview uses full copies of regular files. It requires a stable
-checkout during apply. It can’t rebase a session onto a new commit.
+checkout during apply.
+
+## Keep the next draft after a commit
+
+On `main`, suppose you committed `first` and the API agent already added
+pagination. Pause all three agents and run these commands from the original
+checkout.
+
+```sh
+litze advance ../search ../next --after first
+litze status ../next
+```
+
+The API agent keeps pagination. The shortcuts agent gets the new API and
+panel alongside its unfinished work. Point the agents at their directories
+under `../next`. You can still open the old reviews under `../search`.
+
+If a process stops partway through apply, [finish the interrupted review](docs/agents.md#finish-an-interrupted-apply)
+before moving on.
 
 ## How the Rust library works
 
@@ -149,7 +179,7 @@ Use Git and Rust 1.97 or newer for the default build with Morrow.
 The checkout pins a tested version. With [mise](https://mise.jdx.dev/),
 run `mise install` and `mise run check`. Run `mise run ci` with a
 container engine for the Linux Dagger job. To check a temporary install
-and run the agent example against it, use `mise run preview-check`.
+and run the agent example against it, use `mise run preview-check`. Run `mise run desktop-check` for the native app.
 
 ```sh
 cargo fmt --all -- --check

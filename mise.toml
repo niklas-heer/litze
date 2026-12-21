@@ -197,3 +197,29 @@ run = [
   "cargo build --locked --release -p litze-ci -p litze-mount --bins",
   "bash crates/litze-ci/tests/loopback.sh policy",
 ]
+
+[tasks.desktop-build]
+description = "Build the native app and its matching CLI"
+run = [
+  "cargo build --locked --bin litze --example agents --target-dir target",
+  "cargo build --locked --manifest-path desktop/Cargo.toml --target-dir desktop/target",
+]
+
+[tasks.desktop]
+description = "Open Litze Desktop, optionally at a session path"
+depends = ["desktop-build"]
+run = 'LITZE_BIN="$PWD/target/debug/litze" exec desktop/target/debug/litze-desktop'
+
+[tasks.desktop-demo]
+description = "Review three agents in a disposable project"
+depends = ["desktop-build"]
+run = 'LITZE_BIN="$PWD/target/debug/litze" LITZE_DESKTOP_BIN="$PWD/desktop/target/debug/litze-desktop" exec target/debug/examples/agents --desktop'
+
+[tasks.desktop-check]
+description = "Test the native client with the matching CLI and temporary Git projects"
+run = [
+  "cargo fmt --manifest-path desktop/Cargo.toml -- --check",
+  "cargo build --locked --bin litze --target-dir target",
+  "cargo clippy --locked --manifest-path desktop/Cargo.toml --all-targets -- -D warnings",
+  'LITZE_BIN="$PWD/target/debug/litze" cargo test --locked --manifest-path desktop/Cargo.toml -- --include-ignored',
+]

@@ -7,3 +7,5 @@
 .env.*
 .dev.vars*
 .DS_Store
+
+/desktop/target/

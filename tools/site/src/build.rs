@@ -27,7 +27,7 @@ const GROUPS: &[(&str, &str, &str, &[&str])] = &[
         "Start here",
         "Try a project with three agents, then explore how Litze works.",
         "red",
-        &["agents", "vision", "release"],
+        &["agents", "desktop", "vision", "release"],
     ),
     (
         "Guides",

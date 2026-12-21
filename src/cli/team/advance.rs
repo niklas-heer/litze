@@ -70,7 +70,9 @@ pub(super) fn run(session: &Path, next: &Path, after: &[&str]) -> io::Result<()>
             ancestors.entry(agent).or_default().extend(edits);
         }
     }
+    drop(snapshot);
     let plans = plan(&old, &base, &head, &ancestors)?;
+    drop(base);
 
     match create_private_dir(&root) {
         Ok(()) => {}
@@ -237,6 +239,10 @@ fn rebase(base: &Tree, head: &Tree, live: &Edits, frozen: &Edits) -> Result<Edit
     }
     if !problems.is_empty() {
         return Err(problems);
+    }
+    merged.retain(|path, file| head.get(path) != file.as_ref());
+    if merged.is_empty() {
+        return Ok(merged);
     }
     let tree = apply_edits(head, &merged);
     check_layout(head, &tree).map_err(|err| vec![err.to_string()])?;
