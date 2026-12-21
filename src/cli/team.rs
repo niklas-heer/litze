@@ -31,8 +31,10 @@
 //! - Regular files only. Changing the executable bit of a tracked file is
 //!   refused. A rename is recorded as a deletion plus an addition.
 //! - `apply` writes files one by one. A crash or power loss can leave it
-//!   partly applied. It never stages or commits.
+//!   partly applied. Use recover to finish an interrupted apply. Neither
+//!   command stages or commits.
 
+mod advance;
 mod apply;
 mod files;
 mod identity;
@@ -82,9 +84,11 @@ const USAGE: &str = "\
 usage:
   litze start SESSION AGENT...
   litze status [--json] SESSION
+  litze advance SESSION NEXT [--after REVIEW]...
   litze try SESSION REVIEW AGENT... [--from REPO SOURCE DEST]...
   litze diff SESSION REVIEW
-  litze apply SESSION REVIEW [--identity ID]";
+  litze apply SESSION REVIEW [--identity ID]
+  litze recover SESSION REVIEW [--identity ID]";
 
 /// Runs a team command. `args` is the command line without the program name.
 ///
@@ -96,22 +100,40 @@ pub fn run(args: &[String]) -> io::Result<()> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     // Serialize writers with readers to keep a scan from seeing half a review.
     let _guard = match words.as_slice() {
-        ["status", "--json", path] | ["status" | "diff", path, ..] => {
+        ["status", "--json"] => return Err(invalid(USAGE)),
+        ["status", "--json", path] | ["status" | "diff" | "advance", path, ..] => {
             Some(lock(Path::new(path), false)?)
         }
-        ["apply" | "try", path, ..] => Some(lock(Path::new(path), true)?),
+        ["apply" | "recover" | "try", path, ..] => Some(lock(Path::new(path), true)?),
         _ => None,
     };
     match words.as_slice() {
         ["start", session, agents @ ..] if !agents.is_empty() => start(Path::new(session), agents),
+        ["advance", session, next, rest @ ..] => {
+            let after = rest
+                .chunks(2)
+                .map(|pair| match pair {
+                    ["--after", name] => Ok(*name),
+                    _ => Err(invalid(USAGE)),
+                })
+                .collect::<io::Result<Vec<_>>>()?;
+            advance::run(Path::new(session), Path::new(next), &after)
+        }
         ["status", session] => status::run(Path::new(session), false),
         ["status", "--json", session] => status::run(Path::new(session), true),
         ["try", session, review, rest @ ..] => try_review(Path::new(session), review, rest),
-        ["diff", session, review] => diff(Path::new(session), review),
-        ["apply", session, review] => apply_review(Path::new(session), review, None),
-        ["apply", session, review, "--identity", id] => {
-            apply_review(Path::new(session), review, Some(id))
+        ["diff", session, review] => diff(Path::new(session), review, None),
+        ["diff", session, review, "--identity", id] => diff(Path::new(session), review, Some(id)),
+        [action @ ("apply" | "recover"), session, review] => {
+            apply_review(Path::new(session), review, None, *action == "recover")
         }
+        [
+            action @ ("apply" | "recover"),
+            session,
+            review,
+            "--identity",
+            id,
+        ] => apply_review(Path::new(session), review, Some(id), *action == "recover"),
         _ => Err(invalid(format!(
             "unknown or incomplete team command: {}\n{USAGE}",
             words.join(" ")
@@ -156,12 +178,14 @@ fn lock(_dir: &Path, _exclusive: bool) -> io::Result<fs::File> {
     ))
 }
 
-fn pending(session: &Session) -> io::Result<bool> {
-    match fs::symlink_metadata(session.meta().join("pending-apply.json")) {
-        Ok(_) => Ok(true),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(err) => Err(err),
+fn require_idle(session: &Session) -> io::Result<()> {
+    if let Some((review, _)) = apply::pending_review(&session.meta())? {
+        return Err(invalid(format!(
+            "finish the interrupted apply first with litze recover {} {review}",
+            session.root.display()
+        )));
     }
+    Ok(())
 }
 
 fn start(session: &Path, agents: &[&str]) -> io::Result<()> {
@@ -229,6 +253,21 @@ fn populate(
     tree: &Tree,
     agents: &[&str],
 ) -> io::Result<()> {
+    for agent in agents {
+        files::materialize(&root.join(agent), tree)?;
+    }
+    save_base(root, repo, commit, tree, agents)
+}
+
+/// Publish the session manifest last so an interrupted setup is never
+/// mistaken for a usable session with partially copied agent drafts.
+fn save_base(
+    root: &Path,
+    repo: String,
+    commit: &str,
+    tree: &Tree,
+    agents: &[&str],
+) -> io::Result<()> {
     let meta = root.join(META);
     create_private_dir(&meta)?;
     fs::create_dir(meta.join(BLOBS))?;
@@ -260,18 +299,15 @@ fn populate(
         identity: Digest::UNSET,
     };
     record.identity = identity::session(&record);
-    write_new_json(&meta.join(SESSION_FILE), &record)?;
     fs::create_dir(root.join(REVIEWS))?;
-    for agent in agents {
-        files::materialize(&root.join(agent), tree)?;
-    }
-    Ok(())
+    write_new_json(&meta.join(SESSION_FILE), &record)
 }
 
 fn try_review(session: &Path, review: &str, rest: &[&str]) -> io::Result<()> {
     check_name("review", review)?;
     let (agents, borrows) = parse_selection(rest)?;
     let session = Session::open(session)?;
+    require_idle(&session)?;
     for agent in &agents {
         if !session.record.agents.iter().any(|known| known == agent) {
             return Err(invalid(format!(
@@ -390,33 +426,31 @@ fn save_review(
     let records = session.meta().join(REVIEWS);
     fs::create_dir_all(&records)?;
     let record_dir = records.join(review);
-    // Creating the directory reserves the name, even against a racing try.
-    match fs::create_dir(&record_dir) {
-        Ok(()) => {}
-        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
-            return Err(invalid(format!(
-                "review {review} already exists; choose a new name"
-            )));
-        }
-        Err(err) => return Err(err),
-    }
+    // The session lock serializes publishers. A killed writer can leave
+    // scratch data, but readers only discover fully materialized reviews.
     let copies = session.root.join(REVIEWS);
+    fs::create_dir_all(&copies)?;
     let copy = copies.join(review);
-    let saved = fs::create_dir_all(&copies)
-        .and_then(|()| review_record(session, review, inputs, composed))
-        .and_then(|record| {
-            write_new_json(&record_dir.join(REVIEW_FILE), &record)?;
-            Ok(record.identity)
-        })
-        .and_then(|digest| {
-            files::materialize(&copy, &tree)?;
-            Ok(digest)
-        });
-    if saved.is_err() {
-        // materialize owns cleanup of the copy, if it created one.
-        fs::remove_dir_all(&record_dir).ok();
+    if record_dir.try_exists()? || copy.try_exists()? {
+        return Err(invalid(format!(
+            "review {review} already exists; choose a new name"
+        )));
     }
-    saved
+    let stage = tempfile::Builder::new()
+        .prefix(".saving-")
+        .tempdir_in(session.meta())?;
+    let record = review_record(session, review, inputs, composed)?;
+    let metadata = stage.path().join("metadata");
+    fs::create_dir(&metadata)?;
+    write_new_json(&metadata.join(REVIEW_FILE), &record)?;
+    let draft = stage.path().join("copy");
+    files::materialize(&draft, &tree)?;
+    fs::rename(draft, &copy)?;
+    if let Err(err) = fs::rename(metadata, record_dir) {
+        let _ = fs::rename(&copy, stage.path().join("copy"));
+        return Err(err);
+    }
+    Ok(record.identity)
 }
 
 fn review_record(
@@ -460,10 +494,11 @@ fn review_record(
     Ok(record)
 }
 
-fn diff(session: &Path, review: &str) -> io::Result<()> {
+fn diff(session: &Path, review: &str, expected: Option<&str>) -> io::Result<()> {
     let session = Session::open(session)?;
     let (base, snapshot) = session.base()?;
     let frozen = load_review(&session, &base, &snapshot, review)?;
+    verify_identity(&frozen, expected)?;
     let (old, new) = affected(&base, &frozen.result);
     let patch = apply::patch(&session.record.commit, &old, &new)?;
     let mut out = io::stdout().lock();
@@ -471,7 +506,21 @@ fn diff(session: &Path, review: &str) -> io::Result<()> {
     out.flush()
 }
 
-fn apply_review(session: &Path, review: &str, expected: Option<&str>) -> io::Result<()> {
+fn verify_identity(frozen: &Frozen, expected: Option<&str>) -> io::Result<()> {
+    if expected.is_some_and(|id| id != frozen.record.identity.to_string()) {
+        return Err(invalid(
+            "review identity changed; inspect the saved review and confirm again",
+        ));
+    }
+    Ok(())
+}
+
+fn apply_review(
+    session: &Path,
+    review: &str,
+    expected: Option<&str>,
+    recover: bool,
+) -> io::Result<()> {
     let repo = std::env::current_dir()?;
     let _checkout = lock(&repo, true)?;
     let commit = files::head(&repo)?;
@@ -484,24 +533,32 @@ fn apply_review(session: &Path, review: &str, expected: Option<&str>) -> io::Res
     }
     if commit != session.record.commit {
         return Err(invalid(format!(
-            "HEAD is {commit}, but the session started at {}; check out that commit or start a new session",
+            "HEAD is {commit}, but the session started at {}; check out that commit or use litze advance to continue in a new session",
             session.record.commit
         )));
     }
     let (base, snapshot) = session.base()?;
     let frozen = load_review(&session, &base, &snapshot, review)?;
-    if expected.is_some_and(|id| id != frozen.record.identity.to_string()) {
-        return Err(invalid(
-            "review identity changed; inspect the saved review and confirm again",
-        ));
+    verify_identity(&frozen, expected)?;
+    if !recover {
+        check_review_copy(&session, review, &base, &frozen)?;
     }
-    check_review_copy(&session, review, &base, &frozen)?;
+    let (old, new) = affected(&base, &frozen.result);
+    apply::apply_review(
+        &repo,
+        &commit,
+        &old,
+        &new,
+        &session.meta(),
+        review,
+        &frozen.record.identity.to_string(),
+        recover,
+    )?;
     if frozen.result.is_empty() {
         println!("review {review} changes nothing; nothing to apply");
         return Ok(());
     }
-    let (old, new) = affected(&base, &frozen.result);
-    apply::apply(&repo, &commit, &old, &new)?;
+
     println!(
         "applied review {review} (identity {}, candidate {}) to {}",
         frozen.record.identity.short(),
@@ -1117,7 +1174,7 @@ fn load_review(
             "the rebuilt candidate differs from the recorded one".into()
         ));
     }
-    if session.load_edits(&record.result)? != composed.result {
+    if record.result != identity::records(&composed.result) {
         return Err(bad(
             "the recorded result differs from the rebuilt candidate".into(),
         ));

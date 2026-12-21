@@ -36,8 +36,11 @@ Agent workspaces (run start and apply from the Git project root):
   status [--json] SESSION          See each agent's edits and saved reviews
   try SESSION REVIEW AGENT...      Freeze selected edits in SESSION/reviews/REVIEW
       [--from REPO SOURCE DEST]    Include a file from another local Git commit
+  advance SESSION NEXT             Carry live drafts to HEAD in a new session
+      [--after REVIEW]...          Account for committed review paths
   diff SESSION REVIEW              Print the frozen changes as a patch
   apply SESSION REVIEW             Bring reviewed changes back without staging
+  recover SESSION REVIEW           Finish an interrupted apply
       [--identity ID]              Require this exact saved review
 
 Examples and JSON commands:
@@ -123,7 +126,10 @@ struct Outcome {
 pub fn run(args: &[String]) -> ExitCode {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
-        ["start" | "status" | "try" | "diff" | "apply", ..] => {
+        [
+            "start" | "status" | "advance" | "recover" | "try" | "diff" | "apply",
+            ..,
+        ] => {
             return match team::run(args) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(err) => {

@@ -159,11 +159,15 @@ fn run() -> Result<(), String> {
         &design,
         &[("icons/search.svg", ICON), ("icons/close.svg", CLOSE_ICON)],
     )?;
-    let index_before = demo.git(&app, &["ls-files", "--stage"])?;
+    conduct_review(&demo, &app, &session)
+}
+
+fn conduct_review(demo: &Demo, app: &Path, session: &Path) -> Result<(), String> {
+    let index_before = demo.git(app, &["ls-files", "--stage"])?;
 
     println!("Three agents build project search. Commands run in the app repository.");
     println!();
-    demo.litze(&app, &["start", "../search", "api", "ui", "shortcuts"])?;
+    demo.litze(app, &["start", "../search", "api", "ui", "shortcuts"])?;
 
     say("Each agent edits its own copy:");
     write(&session.join("api/src/search.rs"), SEARCH_FIRST)?;
@@ -173,11 +177,11 @@ fn run() -> Result<(), String> {
     write(&session.join("shortcuts/src/keys.rs"), KEYS_SHORTCUTS)?;
     println!("  shortcuts  src/keys.rs    Ctrl+K hint (not ready for review)");
     println!();
-    demo.litze(&app, &["status", "../search"])?;
+    demo.litze(app, &["status", "../search"])?;
 
     say("Review api and ui together with the design system's icon:");
     demo.litze(
-        &app,
+        app,
         &[
             "try",
             "../search",
@@ -191,7 +195,7 @@ fn run() -> Result<(), String> {
         ],
     )?;
 
-    run_review(&demo, &session, &app)?;
+    run_review(demo, session, app)?;
 
     say("api moves on to a newer draft after the freeze:");
     write(&session.join("api/src/search.rs"), SEARCH_NEXT)?;
@@ -199,11 +203,23 @@ fn run() -> Result<(), String> {
     println!();
 
     say("Check which agents moved on since first:");
-    demo.litze(&app, &["status", "../search"])?;
+    demo.litze(app, &["status", "../search"])?;
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|s| s == "--desktop") {
+        return open_desktop(demo, session, args.get(1..).unwrap_or_default());
+    }
+    if !args.is_empty() {
+        return Err("usage: agents [--desktop [--snap PNG]]".into());
+    }
+    demo.litze(app, &["diff", "../search", "first"])?;
+    bring_back(demo, app, session, &index_before)
+}
+
+fn bring_back(demo: &Demo, app: &Path, session: &Path, index_before: &str) -> Result<(), String> {
     say("Bring back exactly what was reviewed:");
-    demo.litze(&app, &["apply", "../search", "first"])?;
+    demo.litze(app, &["apply", "../search", "first"])?;
     println!("$ git status --short");
-    let status = demo.git(&app, &["status", "--short", "--untracked-files=normal"])?;
+    let status = demo.git(app, &["status", "--short", "--untracked-files=normal"])?;
     print!("{status}");
 
     expect_file(
@@ -230,7 +246,7 @@ fn run() -> Result<(), String> {
             "git status is {status:?}, expected {EXPECTED_STATUS:?}"
         ));
     }
-    if demo.git(&app, &["ls-files", "--stage"])? != index_before {
+    if demo.git(app, &["ls-files", "--stage"])? != index_before {
         return Err("the app's Git index changed".to_owned());
     }
 
@@ -240,6 +256,73 @@ fn run() -> Result<(), String> {
     println!("  src/panel.rs and assets/search.svg match the review");
     println!("  src/keys.rs is untouched; the Ctrl+K work waits in ../search/shortcuts");
     println!("  the Git index is unchanged; nothing was staged or committed");
+    say(
+        "In this disposable project, commit the reviewed files and carry the other drafts forward.",
+    );
+    demo.git(
+        app,
+        &[
+            "add",
+            "--",
+            "src/search.rs",
+            "src/panel.rs",
+            "assets/search.svg",
+        ],
+    )?;
+    demo.git(app, &["commit", "--quiet", "-m", "Add project search"])?;
+    demo.litze(
+        app,
+        &["advance", "../search", "../next", "--after", "first"],
+    )?;
+    let next = demo.root.join("next");
+    expect_file(
+        &next.join("api/src/search.rs"),
+        SEARCH_NEXT,
+        "next API draft",
+    )?;
+    expect_file(
+        &next.join("ui/src/search.rs"),
+        SEARCH_FIRST,
+        "committed API",
+    )?;
+    expect_file(
+        &next.join("shortcuts/src/keys.rs"),
+        KEYS_SHORTCUTS,
+        "pending shortcut",
+    )?;
+    expect_file(
+        &next.join("shortcuts/src/panel.rs"),
+        PANEL_UI,
+        "committed UI",
+    )?;
+    expect_file(
+        &session.join("reviews/first/src/search.rs"),
+        SEARCH_FIRST,
+        "original review",
+    )?;
+    demo.litze(app, &["status", "../next"])?;
+    Ok(())
+}
+
+fn open_desktop(demo: &Demo, session: &Path, args: &[String]) -> Result<(), String> {
+    let bin = std::env::var_os("LITZE_DESKTOP_BIN")
+        .ok_or("run mise run desktop-demo to build both executables")?;
+    let mut cmd = Command::new(bin);
+    cmd.env("LITZE_BIN", &demo.litze).arg(session);
+    match args {
+        [] => {}
+        [flag, path] if flag == "--snap" => {
+            cmd.arg(flag).arg(path);
+        }
+        _ => return Err("usage: agents --desktop [--snap PNG]".into()),
+    }
+    say("This project is temporary. Closing the window removes the demo and its drafts.");
+    let status = cmd
+        .status()
+        .map_err(|e| format!("open litze-desktop: {e}"))?;
+    if !status.success() {
+        return Err(format!("desktop exited with {status}"));
+    }
     Ok(())
 }
 
@@ -364,8 +447,11 @@ impl Demo {
 
 fn litze_binary() -> Result<PathBuf, String> {
     if let Some(path) = std::env::var_os("LITZE_BIN") {
-        return std::path::absolute(PathBuf::from(path))
-            .map_err(|e| format!("resolve LITZE_BIN: {e}"));
+        let path = PathBuf::from(path);
+        if !path.is_file() {
+            return Err("set LITZE_BIN to a built litze executable".into());
+        }
+        return std::path::absolute(path).map_err(|e| format!("resolve LITZE_BIN: {e}"));
     }
     let exe = std::env::current_exe().map_err(|e| format!("locate example binary: {e}"))?;
     let profile = exe

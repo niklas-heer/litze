@@ -6,8 +6,8 @@ use std::path::Path;
 
 use super::report::{Agent, Change, Overlap, Review, Status, VERSION};
 use super::{
-    Edits, REVIEWS, Session, Tree, agent_edits, change_of, files, identity, invalid, kind,
-    load_review, pending,
+    Edits, REVIEWS, Session, Tree, agent_edits, apply, change_of, files, identity, invalid, kind,
+    load_review,
 };
 
 fn changes(base: &Tree, edits: &Edits) -> Vec<Change> {
@@ -56,6 +56,17 @@ pub(super) fn run(path: &Path, json: bool) -> io::Result<()> {
         .map(|(path, agents)| Overlap { path, agents })
         .collect();
     let reviews = reviews(&session, &base, &snapshot, &live)?;
+    let pending = apply::pending_review(&session.meta())?;
+    if let Some((name, id)) = &pending {
+        let saved = reviews
+            .iter()
+            .find(|r| r.name == *name && r.error.is_none());
+        if saved.map(|r| &r.identity) != Some(id) {
+            return Err(invalid(format!(
+                "pending apply does not match saved review {name}"
+            )));
+        }
+    }
     let report = Status {
         version: VERSION,
         session: session
@@ -63,7 +74,8 @@ pub(super) fn run(path: &Path, json: bool) -> io::Result<()> {
             .to_str()
             .ok_or_else(|| invalid("session path is not UTF-8"))?
             .into(),
-        pending: pending(&session)?,
+        pending: pending.is_some(),
+        pending_review: pending.map(|(name, _)| name),
         head: files::head(Path::new(&session.record.repo)).ok(),
         repo: session.record.repo,
         commit: session.record.commit,
@@ -160,10 +172,11 @@ fn print(out: &mut impl Write, report: &Status) -> io::Result<()> {
         "session {} from {} at commit {}, identity {:.12}",
         report.session, report.repo, report.commit, report.identity
     )?;
-    if report.pending {
+    if let Some(name) = &report.pending_review {
         writeln!(
             out,
-            "apply interrupted: run litze recover SESSION REVIEW from the original checkout"
+            "apply interrupted: run litze recover {} {name} from the original checkout",
+            report.session
         )?;
     }
     match &report.head {

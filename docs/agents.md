@@ -152,6 +152,64 @@ and paths. The CLI also checks a separate review ID that covers the
 session, file modes and the source of each borrowed file. These checks
 detect accidental damage. They can’t tell you who wrote a file.
 
+## Keep working after a commit
+
+The following commands are available on `main`. [Preview 1](release.md)
+ends with `apply`. Use one matching build throughout a session.
+
+Suppose you commit the panel and API while the API agent starts adding
+pagination. The shortcuts agent still has half a change. Pause all three
+agents, then run these commands from the original project root.
+
+```sh
+litze advance ../search ../next --after first
+litze status ../next
+```
+
+The panel agent gets a clean copy of the new commit. The API agent keeps
+pagination. The shortcuts agent gets the committed panel and API alongside
+its unfinished changes. **Point each agent at its new directory** before
+resuming. The old directories and saved reviews stay in `../search`.
+
+Use `--after` for each review you committed. If you committed only some
+files, Litze uses the reviewed version as the starting point for those
+files and the original base for the rest. At least one path must match
+each named review. Litze refuses a third version on any of its paths.
+For unrelated updates to Git, leave out `--after`.
+
+Litze compares whole files. If Git and an agent changed the same file
+differently, the error names the agent and path. Compare the two versions,
+settle the change in the agent’s directory and retry. A failed comparison
+leaves the old session and your checkout intact.
+
+## Finish an interrupted apply
+
+On `main`, Litze saves the review identity and expected file contents as
+digests before the first write. If the process stops, pause writers and
+run `litze status ../search` to identify the interrupted review. Check
+`git status` and `litze diff ../search first`, then finish that review.
+
+```sh
+litze recover ../search first
+```
+
+Recovery completes the remaining paths. It refuses to overwrite a file
+that differs from both its original and reviewed versions. Save any
+intervening edits separately before you resolve that difference. Keep
+the session and its journal until recovery succeeds.
+
+## Read session status from a tool
+
+On `main`, `litze status --json ../search` returns version 1 with the
+session identity, base commit, current Git HEAD, edits by agent, overlaps,
+reviews, and any pending recovery. An unreadable agent or review can
+produce a partial report with an error on that entry and exit code 1.
+
+A tool can pass the full review identity from the report to `diff`,
+`apply` or `recover` with `--identity ID`. Set `LITZE_SESSION_ID` to the
+session identity as well. If the session or review changes before the
+command runs, Litze stops.
+
 ## What to plan for
 
 - Each agent and review gets a full copy. Allow disk space and time
@@ -168,10 +226,10 @@ detect accidental damage. They can’t tell you who wrote a file.
   may look different in a session or fail the checks before apply.
 - Keep generated files and private configuration out of the drafts.
   Inspect new files in `status` and `diff` before applying.
-- A session pins one base. Start a fresh session after changing the
-  project’s `HEAD`. Litze doesn’t rebase live drafts for you.
+- A session pins one base. After changing Git’s `HEAD`, use `advance` on
+  `main` or start a fresh session on preview 1.
 - A process or disk failure during a multi-file apply can leave partial
-  changes. Inspect the checkout and saved patch before recovery.
+  changes. Keep other writers paused during apply and recovery.
 - Treat sessions as working copies. A power loss can damage the local
   files. Litze checks the saved contents when you reopen a review.
   Keep independent backups of work you can’t recreate.

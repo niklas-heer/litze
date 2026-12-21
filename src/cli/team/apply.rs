@@ -1,17 +1,34 @@
 //! Turns two trees into a Git patch and brings a reviewed result back to the
-//! original checkout.
+//! original checkout, surviving an interrupted process.
 //!
 //! The patch is built in a private, temporary Git repository with its own
-//! configuration, so the user's settings cannot change its format. Applying
-//! first checks every affected path in the index and the working tree, lets
-//! `git apply --check` test the whole patch, then applies it without staging
-//! and verifies the written bytes and modes.
+//! configuration, so the user's settings cannot change its format.
 //!
-//! Limits: nobody may write to the checkout while `apply` runs. Git refuses a
-//! patch that does not apply cleanly before it writes anything, but a crash or
-//! power loss during `git apply` can leave some files written. Paths whose Git
-//! attributes would convert content (filters, `ident`, encodings, CRLF line
-//! endings) are refused instead of converted.
+//! Applying first checks every affected path in the index, its Git
+//! attributes and the working tree, and lets `git apply --check` test the
+//! whole patch. Only then does it save a journal (see `journal`) in the
+//! session's metadata and change the checkout, one path at a time: a new or
+//! edited file is written to a temporary file beside it and renamed into
+//! place, so each path is always either at its base or at its result. It
+//! never stages anything. After verifying every written byte and mode it
+//! removes the journal.
+//!
+//! If the process dies, the journal stays. A later apply is refused, and
+//! `litze recover` finishes exactly the journaled operation: it accepts each
+//! path only at its base or its result, refuses anything else before
+//! changing a file, and never rolls back.
+//!
+//! Limits: nobody may write to the checkout while `apply` or `recover` runs.
+//! Each step is synced, but a file system that reorders or loses synced
+//! writes can still break the guarantee. Paths whose Git attributes would
+//! convert content (filters, `ident`, encodings, CRLF line endings) are
+//! refused instead of converted. Directories that deletions leave empty are
+//! removed, like `git apply` does.
+
+mod journal;
+mod replace;
+#[cfg(test)]
+mod tests;
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -21,6 +38,15 @@ use std::process::{Command, Stdio};
 
 use super::files::{head, validate};
 use super::{File, Tree};
+use journal::{Entry, Journal};
+
+pub(super) fn pending_review(meta: &Path) -> io::Result<Option<(String, String)>> {
+    let Some(journal) = journal::load(meta)? else {
+        return Ok(None);
+    };
+    super::check_name("review", &journal.review)?;
+    Ok(Some((journal.review, journal.identity)))
+}
 
 /// Returns a `git apply -p1` patch that turns `base` into `result`.
 ///
@@ -32,11 +58,37 @@ pub(super) fn patch(commit: &str, base: &Tree, result: &Tree) -> io::Result<Vec<
     build_patch(base, result, format)
 }
 
-/// Applies `result` to the checkout at `repo`, which must be at `commit` and
-/// hold exactly `base` at every path the review changes.
+/// Applies the frozen review `review`, whose full identity is `identity`, to
+/// the checkout at `repo`. The checkout must be at `commit` and every path
+/// the review changes must hold exactly `old`; `new` is the reviewed result.
+/// Both trees are sparse: they only hold paths the review touches.
 ///
-/// Unrelated edits stay as they are and nothing is staged or committed.
-pub(super) fn apply(repo: &Path, commit: &str, base: &Tree, result: &Tree) -> io::Result<()> {
+/// `meta` is the session's private metadata directory, where the journal
+/// lives. With `recover`, finishes the interrupted apply of this exact
+/// review instead. Unrelated edits stay as they are and nothing is staged or
+/// committed.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn apply_review(
+    repo: &Path,
+    commit: &str,
+    old: &Tree,
+    new: &Tree,
+    meta: &Path,
+    review: &str,
+    identity: &str,
+    recover: bool,
+) -> io::Result<()> {
+    journal::check_identity(identity)?;
+    let pending = journal::load(meta)?;
+    if let (false, Some(pending)) = (recover, &pending) {
+        return Err(io::Error::other(format!(
+            "an apply of review {} (identity {}) was interrupted; finish it with \
+             `litze recover SESSION {}` before applying again",
+            pending.review,
+            pending.short(),
+            pending.review
+        )));
+    }
     let current = head(repo)?;
     if current != commit {
         return Err(io::Error::other(format!(
@@ -44,40 +96,233 @@ pub(super) fn apply(repo: &Path, commit: &str, base: &Tree, result: &Tree) -> io
              check out {commit} and run apply again"
         )));
     }
-    let changed = changed_paths(base, result);
-    if changed.is_empty() {
-        return Ok(());
-    }
+    let changed = changed_paths(old, new);
     for path in &changed {
         validate(path)?;
     }
-    check_shapes(&changed, base, result)?;
-    check_index(repo, commit, &changed)?;
-    check_attributes(repo, &changed, base, result)?;
-    for path in &changed {
-        check_path(repo, path, base.get(*path))?;
+    let plan = Journal::new(
+        canonical(repo)?,
+        commit,
+        review,
+        identity,
+        entries(&changed, old, new, identity),
+    );
+    if recover {
+        check_pending(pending, &plan, meta)?;
+    } else if changed.is_empty() {
+        return Ok(());
     }
 
-    let patch = patch(commit, base, result)?;
-    apply_patch(repo, &patch, true).map_err(|err| {
-        io::Error::other(format!(
-            "the reviewed changes do not apply, nothing was changed: {err}"
-        ))
-    })?;
-    apply_patch(repo, &patch, false).map_err(|err| {
-        io::Error::other(format!(
-            "git apply failed; inspect `git status` before retrying: {err}"
-        ))
-    })?;
-    for path in &changed {
-        check_path(repo, path, result.get(*path)).map_err(|err| {
+    check_shapes(&changed, old, new)?;
+    check_index(repo, commit, &changed)?;
+    check_attributes(repo, &changed, old, new)?;
+    let todo = if recover {
+        check_progress(repo, &plan, old, new)?
+    } else {
+        check_start(repo, &plan, old)?;
+        plan.paths.iter().collect()
+    };
+    if !todo.is_empty() {
+        let subset = |tree: &Tree| -> Tree {
+            todo.iter()
+                .filter_map(|entry| tree.get_key_value(&entry.path))
+                .map(|(path, file)| (path.clone(), file.clone()))
+                .collect()
+        };
+        let patch = if todo.len() == changed.len() {
+            patch(commit, old, new)?
+        } else {
+            patch(commit, &subset(old), &subset(new))?
+        };
+        check_patch(repo, &patch).map_err(|err| {
             io::Error::other(format!(
-                "git apply finished, but {err} compared with the review; \
-                 inspect `git status` and `git diff`"
+                "the reviewed changes do not apply, nothing was changed: {err}"
             ))
         })?;
     }
+
+    if recover {
+        for entry in &todo {
+            if fs::symlink_metadata(repo.join(&entry.temp)).is_ok() {
+                replace::remove_temp(repo, &entry.temp)?;
+            }
+        }
+    } else {
+        journal::save(meta, &plan)?;
+    }
+    let done = replace::checkpoint().and_then(|()| finish(repo, &todo, &plan, new));
+    match done {
+        Ok(()) => journal::clear(meta),
+        Err(err) if !recover && untouched(repo, &plan, old) => {
+            journal::clear(meta)?;
+            Err(io::Error::other(format!(
+                "applying review {review} failed and nothing was changed: {err}"
+            )))
+        }
+        Err(err) => Err(io::Error::other(format!(
+            "applying review {review} stopped after changing some files: {err}. \
+             Fix the cause, then run `litze recover SESSION {review}` from this \
+             repository to finish it; it changes only the reviewed paths"
+        ))),
+    }
+}
+
+/// Refuses to recover anything but the exact operation the journal records.
+fn check_pending(pending: Option<Journal>, plan: &Journal, meta: &Path) -> io::Result<()> {
+    let (review, commit, identity) = (&plan.review, &plan.commit, &plan.identity);
+    let Some(pending) = pending else {
+        return Err(io::Error::other(format!(
+            "no interrupted apply is pending, so there is nothing to recover; \
+             run `litze apply SESSION {review}` to apply it"
+        )));
+    };
+    if pending.review != *review || pending.identity != *identity {
+        return Err(io::Error::other(format!(
+            "the interrupted apply is of review {} (identity {}), not {review}; \
+             run `litze recover SESSION {}`",
+            pending.review,
+            pending.short(),
+            pending.review
+        )));
+    }
+    if pending != *plan {
+        return Err(io::Error::other(format!(
+            "the interrupted apply journal {} does not match review {review} in this \
+             checkout at {commit}; nothing was changed",
+            journal::path(meta).display()
+        )));
+    }
     Ok(())
+}
+
+/// Journal entries for the changed paths, each with its own temporary file.
+fn entries(changed: &BTreeSet<&str>, old: &Tree, new: &Tree, identity: &str) -> Vec<Entry> {
+    let tag = identity.get(..16).unwrap_or(identity);
+    changed
+        .iter()
+        .enumerate()
+        .map(|(number, path)| {
+            let name = format!(".litze-apply-{tag}-{number}.tmp");
+            let temp = match path.rsplit_once('/') {
+                Some((dir, _)) => format!("{dir}/{name}"),
+                None => name,
+            };
+            Entry {
+                path: (*path).to_string(),
+                old: old.get(*path).map(journal::digest),
+                new: new.get(*path).map(journal::digest),
+                temp,
+            }
+        })
+        .collect()
+}
+
+fn canonical(repo: &Path) -> io::Result<String> {
+    repo.canonicalize()?
+        .into_os_string()
+        .into_string()
+        .map_err(|_| io::Error::other("the repository path is not valid UTF-8"))
+}
+
+/// Before a fresh apply: every path holds its base and no temporary file
+/// is in the way.
+fn check_start(repo: &Path, plan: &Journal, old: &Tree) -> io::Result<()> {
+    let paths: BTreeSet<&str> = plan.paths.iter().map(|e| e.path.as_str()).collect();
+    for entry in &plan.paths {
+        check_path(repo, &entry.path, old.get(&entry.path))?;
+        if paths.contains(entry.temp.as_str())
+            || fs::symlink_metadata(repo.join(&entry.temp)).is_ok()
+        {
+            return Err(io::Error::other(format!(
+                "apply needs the temporary path {}; move it away and run apply again",
+                entry.temp
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// During recovery: every path holds its base or its result, and leftover
+/// temporary files are regular files. Returns the entries still to do.
+fn check_progress<'a>(
+    repo: &Path,
+    plan: &'a Journal,
+    old: &Tree,
+    new: &Tree,
+) -> io::Result<Vec<&'a Entry>> {
+    let mut todo = Vec::new();
+    let mut foreign = Vec::new();
+    for entry in &plan.paths {
+        if check_path(repo, &entry.path, new.get(&entry.path)).is_ok() {
+            continue;
+        }
+        match check_path(repo, &entry.path, old.get(&entry.path)) {
+            Ok(()) => todo.push(entry),
+            Err(err) => foreign.push(format!("{}: {err}", entry.path)),
+        }
+        // A crash during write can leave a prefix. Never remove unrelated
+        // bytes just because someone reused the reserved name afterwards.
+        let temp = repo.join(&entry.temp);
+        match fs::symlink_metadata(&temp) {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+            Ok(meta) => {
+                let belongs = match new.get(&entry.path) {
+                    Some(file) if meta.is_file() && meta.len() <= file.bytes.len() as u64 => {
+                        file.bytes.starts_with(&fs::read(&temp)?)
+                    }
+                    _ => false,
+                };
+                if !belongs {
+                    foreign.push(format!(
+                        "move the unexpected temporary file {} aside",
+                        entry.temp
+                    ));
+                }
+            }
+        }
+    }
+    if foreign.is_empty() {
+        return Ok(todo);
+    }
+    Err(io::Error::other(format!(
+        "these reviewed paths are neither at the reviewed base nor at the result, \
+         so something else changed them after the apply began: {}. \
+         recover only finishes the interrupted apply and changed nothing; \
+         restore those paths to the base or the result and run recover again",
+        foreign.join("; ")
+    )))
+}
+
+/// Changes every path in `todo`, then verifies the whole result.
+fn finish(repo: &Path, todo: &[&Entry], plan: &Journal, new: &Tree) -> io::Result<()> {
+    for entry in todo {
+        match new.get(&entry.path) {
+            Some(file) => replace::write(repo, &entry.path, &entry.temp, file)?,
+            None => replace::delete(repo, &entry.path)?,
+        }
+    }
+    for entry in &plan.paths {
+        if entry.new.is_none() {
+            replace::prune(repo, &entry.path);
+        }
+    }
+    for entry in &plan.paths {
+        check_path(repo, &entry.path, new.get(&entry.path)).map_err(|err| {
+            io::Error::other(format!(
+                "after writing, {err} compared with the review; inspect `git status` and `git diff`"
+            ))
+        })?;
+    }
+    replace::checkpoint()
+}
+
+/// Whether every path is still at its base and no temporary file remains.
+fn untouched(repo: &Path, plan: &Journal, old: &Tree) -> bool {
+    plan.paths.iter().all(|entry| {
+        check_path(repo, &entry.path, old.get(&entry.path)).is_ok()
+            && fs::symlink_metadata(repo.join(&entry.temp)).is_err()
+    })
 }
 
 /// Paths whose content or executable bit differ between the trees.
@@ -274,7 +519,7 @@ fn is_executable(_meta: &fs::Metadata) -> bool {
 
 /// Runs `git apply` on the working tree only: no index, no 3-way merge, no
 /// whitespace fixes and no line-ending conversion.
-fn apply_patch(repo: &Path, patch: &[u8], check_only: bool) -> io::Result<()> {
+fn check_patch(repo: &Path, patch: &[u8]) -> io::Result<()> {
     let mut command = git_command(repo);
     command.args([
         "-c",
@@ -291,9 +536,7 @@ fn apply_patch(repo: &Path, patch: &[u8], check_only: bool) -> io::Result<()> {
         "--whitespace=nowarn",
         "-p1",
     ]);
-    if check_only {
-        command.arg("--check");
-    }
+    command.arg("--check");
     output(command, patch)?;
     Ok(())
 }
@@ -470,253 +713,4 @@ fn output(mut command: Command, input: &[u8]) -> io::Result<Vec<u8>> {
 
 fn text(bytes: Vec<u8>) -> io::Result<String> {
     String::from_utf8(bytes).map_err(|_| io::Error::other("git printed invalid UTF-8"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn file(bytes: &[u8], executable: bool) -> File {
-        File {
-            bytes: bytes.to_vec(),
-            executable,
-        }
-    }
-
-    fn tree(entries: &[(&str, File)]) -> Tree {
-        entries
-            .iter()
-            .map(|(path, file)| ((*path).to_string(), file.clone()))
-            .collect()
-    }
-
-    fn base() -> Tree {
-        tree(&[
-            ("keep.txt", file(b"same\n", false)),
-            ("edit.txt", file(b"one\ntwo\n", false)),
-            ("gone.txt", file(b"bye\n", false)),
-            ("run.sh", file(b"echo\n", false)),
-            ("bin.dat", file(&[0, 1, 2, 255, 13, 10], false)),
-        ])
-    }
-
-    fn result() -> Tree {
-        tree(&[
-            ("keep.txt", file(b"same\n", false)),
-            ("edit.txt", file(b"one\nTWO\n", false)),
-            ("run.sh", file(b"echo\n", true)),
-            ("bin.dat", file(&[0, 1, 3, 255], false)),
-            ("new/dir/added.txt", file(b"hi", false)),
-        ])
-    }
-
-    /// Runs Git in a test fixture without the developer's configuration.
-    fn git(dir: &Path, args: &[&str]) -> io::Result<String> {
-        let mut command = git_command(dir);
-        command
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .args([
-                "-c",
-                "user.name=Litze Test",
-                "-c",
-                "user.email=test@example.invalid",
-                "-c",
-                "commit.gpgsign=false",
-                "-c",
-                "init.defaultBranch=main",
-            ])
-            .args(args);
-        text(output(command, b"")?)
-    }
-
-    fn write(root: &Path, path: &str, file: &File) -> io::Result<()> {
-        let target = root.join(path);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(&target, &file.bytes)?;
-        set_executable(&target, file.executable)
-    }
-
-    #[cfg(unix)]
-    fn set_executable(path: &Path, executable: bool) -> io::Result<()> {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = if executable { 0o755 } else { 0o644 };
-        fs::set_permissions(path, fs::Permissions::from_mode(mode))
-    }
-
-    #[cfg(not(unix))]
-    fn set_executable(_path: &Path, _executable: bool) -> io::Result<()> {
-        Ok(())
-    }
-
-    /// A repository whose only commit holds `files`.
-    fn repo(files: &Tree) -> io::Result<(tempfile::TempDir, String)> {
-        let temp = tempfile::tempdir()?;
-        let root = temp.path();
-        git(root, &["init", "--quiet"])?;
-        for (path, file) in files {
-            write(root, path, file)?;
-        }
-        git(root, &["add", "--all"])?;
-        git(root, &["commit", "--quiet", "--allow-empty", "-m", "base"])?;
-        let commit = git(root, &["rev-parse", "HEAD"])?.trim().to_string();
-        Ok((temp, commit))
-    }
-
-    fn fails_with(found: io::Result<()>, needle: &str) -> bool {
-        found.is_err_and(|err| err.to_string().contains(needle))
-    }
-
-    #[test]
-    fn patch_is_empty_for_equal_trees() -> io::Result<()> {
-        assert_eq!(patch(&"a".repeat(40), &base(), &base())?, Vec::<u8>::new());
-        Ok(())
-    }
-
-    #[test]
-    fn patch_describes_every_kind_of_change() -> io::Result<()> {
-        let found = patch(&"a".repeat(40), &base(), &result())?;
-        let found = String::from_utf8_lossy(&found);
-        for expected in [
-            "diff --git a/new/dir/added.txt b/new/dir/added.txt",
-            "new file mode 100644",
-            "diff --git a/gone.txt b/gone.txt",
-            "deleted file mode 100644",
-            "old mode 100644",
-            "new mode 100755",
-            "GIT binary patch",
-            "+TWO",
-            "\\ No newline at end of file",
-        ] {
-            assert!(found.contains(expected), "missing {expected:?} in\n{found}");
-        }
-        assert!(!found.contains("keep.txt"));
-        Ok(())
-    }
-
-    #[test]
-    fn apply_writes_exact_result_and_keeps_unrelated_edits() -> io::Result<()> {
-        let (temp, commit) = repo(&base())?;
-        let root = temp.path();
-        fs::write(root.join("keep.txt"), "local\n")?;
-        fs::write(root.join("notes.txt"), "untracked\n")?;
-
-        apply(root, &commit, &base(), &result())?;
-
-        for (path, file) in result() {
-            if path != "keep.txt" {
-                check_path(root, &path, Some(&file))?;
-            }
-        }
-        check_path(root, "gone.txt", None)?;
-        assert_eq!(fs::read(root.join("keep.txt"))?, b"local\n");
-        assert_eq!(fs::read(root.join("notes.txt"))?, b"untracked\n");
-        assert_eq!(git(root, &["diff", "--cached", "--name-only"])?, "");
-        assert_eq!(git(root, &["rev-parse", "HEAD"])?.trim(), commit);
-        Ok(())
-    }
-
-    #[test]
-    fn apply_refuses_an_edited_path_and_changes_nothing() -> io::Result<()> {
-        let (temp, commit) = repo(&base())?;
-        let root = temp.path();
-        fs::write(root.join("edit.txt"), "mine\n")?;
-
-        assert!(fails_with(
-            apply(root, &commit, &base(), &result()),
-            "edit.txt"
-        ));
-        assert_eq!(fs::read(root.join("edit.txt"))?, b"mine\n");
-        check_path(root, "gone.txt", base().get("gone.txt"))?;
-        check_path(root, "new/dir/added.txt", None)?;
-        Ok(())
-    }
-
-    #[test]
-    fn apply_refuses_a_staged_change() -> io::Result<()> {
-        let (temp, commit) = repo(&base())?;
-        let root = temp.path();
-        git(root, &["rm", "--cached", "--quiet", "gone.txt"])?;
-
-        assert!(fails_with(
-            apply(root, &commit, &base(), &result()),
-            "staged"
-        ));
-        check_path(root, "edit.txt", base().get("edit.txt"))?;
-        Ok(())
-    }
-
-    #[test]
-    fn apply_refuses_an_untracked_file_at_an_added_path() -> io::Result<()> {
-        let (temp, commit) = repo(&base())?;
-        let root = temp.path();
-        write(root, "new/dir/added.txt", &file(b"hi", false))?;
-
-        assert!(fails_with(
-            apply(root, &commit, &base(), &result()),
-            "new/dir/added.txt already exists"
-        ));
-        check_path(root, "edit.txt", base().get("edit.txt"))?;
-        Ok(())
-    }
-
-    #[test]
-    fn apply_refuses_another_head() -> io::Result<()> {
-        let (temp, _) = repo(&base())?;
-        let other = "0".repeat(40);
-        assert!(fails_with(
-            apply(temp.path(), &other, &base(), &result()),
-            &other
-        ));
-        Ok(())
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn apply_refuses_a_symlinked_parent() -> io::Result<()> {
-        let (temp, commit) = repo(&base())?;
-        let outside = tempfile::tempdir()?;
-        std::os::unix::fs::symlink(outside.path(), temp.path().join("new"))?;
-
-        assert!(fails_with(
-            apply(temp.path(), &commit, &base(), &result()),
-            "not a plain directory"
-        ));
-        assert!(fs::read_dir(outside.path())?.next().is_none());
-        Ok(())
-    }
-
-    #[test]
-    fn apply_refuses_converting_attributes() -> io::Result<()> {
-        let mut base = base();
-        base.insert(
-            ".gitattributes".to_string(),
-            file(b"edit.txt filter=secret\n", false),
-        );
-        let mut result = result();
-        result.insert(
-            ".gitattributes".to_string(),
-            file(b"edit.txt filter=secret\n", false),
-        );
-        let (temp, commit) = repo(&base)?;
-
-        assert!(fails_with(
-            apply(temp.path(), &commit, &base, &result),
-            "filter=secret"
-        ));
-        Ok(())
-    }
-
-    #[test]
-    fn file_and_directory_swaps_are_refused() {
-        let flat = tree(&[("x", file(b"a", false))]);
-        let nested = tree(&[("x/y", file(b"a", false))]);
-        let changed = changed_paths(&flat, &nested);
-        assert!(check_shapes(&changed, &flat, &nested).is_err());
-        assert!(check_shapes(&changed, &nested, &flat).is_err());
-        let edited = tree(&[("x", file(b"b", false))]);
-        assert!(check_shapes(&changed_paths(&flat, &edited), &flat, &edited).is_ok());
-    }
 }

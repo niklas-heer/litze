@@ -17,6 +17,7 @@ pub struct Status {
     pub reviews: Vec<Review>,
     pub overlaps: Vec<Overlap>,
     pub pending: bool,
+    pub pending_review: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
