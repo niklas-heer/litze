@@ -60,7 +60,7 @@
             <a class="button" href="#demo"
               >Try the demo <span aria-hidden="true">↓</span></a
             >
-            <a class="text-link" href="/docs/release/#install-from-source">Install preview 1</a>
+            <a class="text-link" href="/docs/release/#install-from-source">Install preview 2</a>
             <a class="text-link" href="#desktop">See the desktop app</a>
           </div>
         </div>
@@ -221,7 +221,7 @@
               <div class="shared" id="shared" aria-labelledby="shared-title">
                 <h4 class="list-title" id="shared-title">
                   <span>Line 5 of <code>src/main.rs</code></span>
-                  <span class="tag">Available on main</span>
+                  <span class="tag">New in preview 2</span>
                 </h4>
                 <div class="line-rows" id="line-rows">
                   <p class="line-row"><code>const VIEW: panel::View = panel::View { <mark class="tok c-api">limit: 2</mark>, <mark class="tok c-ui">icon: true</mark> };</code></p>
@@ -263,9 +263,8 @@
               <h3>Run it yourself</h3>
               <p>
                 <a href="/docs/agents/#try-it-in-a-temporary-project">Run the example in two temporary repositories</a>
-                or try these commands in your project. For same-line merges,
-                <a href="/docs/agents/#try-it-in-a-temporary-project">build Litze from <code>main</code></a>.
-                Run the commands at your project’s Git root.
+                or <a href="/docs/release/#install-from-source">install preview 2</a>
+                and try these commands in your project. Run the commands at your project’s Git root.
                 Let agents save their edits before capture. Review the diff before applying. Read
                 <a href="/docs/agents/">working with agents</a> for what each
                 command checks and where it stops.
@@ -288,7 +287,7 @@ litze diff ../search first
 
       <section class="desktop wrap" id="desktop" aria-labelledby="desktop-title">
         <div class="section-head">
-          <p class="eyebrow"><span class="dot"></span>Litze Desktop · Development branch</p>
+          <p class="eyebrow"><span class="dot"></span>Litze Desktop · Experimental</p>
           <h2 id="desktop-title">The API changed again. Which version did you try?</h2>
           <p class="section-lede">
             Open <b>first</b> to see the code you ran. The API agent has
@@ -305,7 +304,7 @@ litze diff ../search first
               alt="Litze Desktop shows three agent directories. The frozen patch includes the API, the panel and a borrowed icon. The API agent has newer edits." />
           </a>
           <figcaption>
-            <span>Run <code>mise run desktop-demo</code> from <code>main</code>
+            <span>Run <code>mise run desktop-demo</code> in a preview 2 checkout
               to open this review in a temporary project.</span>
             <a class="text-link" href="/docs/desktop/">Try Litze Desktop <span aria-hidden="true">→</span></a>
           </figcaption>
@@ -317,8 +316,9 @@ litze diff ../search first
           <p class="eyebrow"><span class="dot"></span>Status</p>
           <h2 id="today-title">What works today, and where it is going</h2>
           <p class="section-lede">
-            <a href="/docs/release/">Litze v0.1.0-preview.1</a> includes the Rust
-            library and command line. Build them from source on Linux or macOS.
+            <a href="/docs/release/">Litze v0.1.0-preview.2</a> includes the Rust
+            library, the command line and an experimental desktop app.
+            Build them from source on Linux or macOS.
             Start with a small project you trust. Git still keeps your history.
           </p>
         </div>
@@ -329,7 +329,8 @@ litze diff ../search first
               <li><b>Agent sessions.</b> Give each agent a plain copy of HEAD, list what every agent changed and freeze the ones you pick as a named review.</li>
               <li><b>Borrowed files.</b> Add a file from another local repository to a review. Litze records where it came from and stops depending on that repository.</li>
               <li><b>Apply what you tested.</b> Write the frozen files into your checkout when the affected files still match HEAD. Staging and commits stay yours.</li>
-              <li><b>Conflicts you decide.</b> Preview 1 reports a conflict when two drafts disagree on a file. On <code>main</code>, Litze can combine edits to separate fields on the same line. It flags competing values for you to resolve.</li>
+              <li><b>Conflicts you decide.</b> Litze combines edits to separate parts of the same line. When two drafts set competing values, it saves nothing and names the file for you to resolve.</li>
+              <li><b>Keep going after a commit.</b> Carry each agent’s unfinished work into a fresh session and finish an apply that stopped partway.</li>
               <li><b>Rust library.</b> Fork snapshots, freeze revisions and combine the ones you pick, all in memory.</li>
             </ul>
           </article>
@@ -358,7 +359,7 @@ litze diff ../search first
           <li><a href="/docs/"><b>Docs</b><span>Start with the command line and guides.</span></a></li>
           <li><a href="/docs/cli/"><b>CLI reference</b><span>JSON commands, checks and errors.</span></a></li>
           <li><a href="/docs/vision/"><b>Vision</b><span>The design we are working toward.</span></a></li>
-          <li><a href="/docs/release/"><b>Developer preview 1</b><span>Install from source and try the example.</span></a></li>
+          <li><a href="/docs/release/"><b>Developer preview 2</b><span>Install from source and try the example.</span></a></li>
           <li><a href="https://github.com/niklas-heer/litze"><b>GitHub <span aria-hidden="true">↗</span></b><span>Source, examples and issues.</span></a></li>
         </ul>
       </section>

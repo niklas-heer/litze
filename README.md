@@ -18,31 +18,39 @@ An agent’s next edit stays in its own workspace.
 
 [Try the interactive demo](https://litze.nheer.io/#demo) ·
 [Documentation](https://litze.nheer.io/docs/) ·
-[Vision](docs/vision.md) · [Install the developer preview](docs/release.md#install-from-source)
+[Vision](docs/vision.md) · [Install preview 2](docs/release.md#install-from-source)
 
-## Try the desktop app on main
+## Try the desktop app
 
-Run `mise run desktop-demo` from the default branch. The window opens
-a working search app’s first review. Compare the saved code with the
-agents’ newer drafts, try another combination or apply the first one.
-Everything lives in temporary projects until you close the demo.
+On Linux or macOS with Git, Rust and [mise](https://mise.jdx.dev/),
+build the app from the preview 2 source. You need a graphical desktop.
+
+```sh
+git clone --branch v0.1.0-preview.2 https://github.com/niklas-heer/litze.git
+cd litze
+mise run desktop-demo
+```
+
+The first build takes a while. The window opens a working search app’s
+first review. Compare the saved code with the agents’ newer drafts,
+try another combination or apply the first one. Everything lives in
+temporary projects until you close the demo.
 
 Run `mise run desktop` for your own projects. [The desktop guide](docs/desktop.md)
 walks through setup, borrowing a file and continuing after a commit.
-The desktop app and the commands below for continuing work are still
-in development. Preview 1 includes the original CLI workflow.
+The desktop app is experimental and has no packaged download.
 
 [![Litze Desktop showing the frozen search patch, a borrowed icon and a newer API draft](site/desktop.png)](docs/desktop.md)
 
 ## Give each agent a directory
 
-Try [v0.1.0-preview.1](https://github.com/niklas-heer/litze/releases/tag/v0.1.0-preview.1)
+Try [v0.1.0-preview.2](https://github.com/niklas-heer/litze/releases/tag/v0.1.0-preview.2)
 on Linux or macOS with Git and Rust. Start with the [agents example](examples/agents.rs).
 It creates two temporary repositories, makes the three agents’ edits,
 builds the search app and checks which files come back.
 
 ```sh
-git clone --branch v0.1.0-preview.1 https://github.com/niklas-heer/litze.git
+git clone --branch v0.1.0-preview.2 https://github.com/niklas-heer/litze.git
 cd litze
 cargo build --locked --bin litze
 cargo run --locked --example agents
@@ -80,7 +88,7 @@ as `(changed since)` so you can see exactly who moved on.
 
 ## When two agents edit the same line
 
-On `main`, the [search example](examples/agents.rs) starts with
+The [search example](examples/agents.rs) starts with
 `limit: 0, icon: false` in `src/main.rs`. The API agent sets the limit
 to two results. The UI agent enables the icon. Litze reports the shared
 file and combines both edits when you freeze the review.
@@ -92,12 +100,11 @@ file and combines both edits when you freeze the review.
 
 If both agents choose different limits, Litze stops. You can
 [inspect each draft](docs/agents.md#combine-edits-on-the-same-line)
-and ask one agent to revise it. To run this version of the demo, use
-the build and example commands above from `main` instead of the tag.
+and ask one agent to revise it.
 
 ## Check one letter in a live draft
 
-On `main`, run `litze diff ../search --agent shortcuts --edits`.
+Run `litze diff ../search --agent shortcuts --edits`.
 The example shows the entire change to the shortcut hint.
 
 ```text
@@ -139,7 +146,7 @@ checkout during apply.
 
 ## Keep the next draft after a commit
 
-On `main`, suppose you committed `first` and the API agent already added
+Suppose you committed `first` and the API agent already added
 pagination. Pause all three agents and run these commands from the original
 checkout.
 
@@ -169,7 +176,7 @@ before moving on.
    revisions and conflict decisions. `accept()` returns the tested snapshot
    only if at least one check ran and every check passed.
 
-On `main`, use `compose_text` to combine independent text edits like
+Use `compose_text` to combine independent text edits like
 the workspace commands do. When it merges text, the candidate ID also
 covers the merged output. `replay_text` checks saved results against
 that ID, even if the merge rules have changed. The original `compose`,
@@ -186,8 +193,9 @@ can also [isolate edits that fail together](docs/cli.md#diagnose).
 
 ## What you can use today
 
-The [source preview](docs/release.md) covers the Rust library and the
-`litze` command. The other crates are experiments you can build separately.
+The [source preview](docs/release.md) covers the Rust library, the
+`litze` command and the experimental desktop app. The other crates are
+experiments you can build separately.
 Keep your existing Git repository as the project history.
 
 | Component | Try it | Boundary |

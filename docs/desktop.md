@@ -4,9 +4,9 @@ Open the search panel and API together. Leave the shortcuts agent alone.
 When the API changes again, you can still see the exact version you tried
 and bring it back to your checkout.
 
-The desktop app is available on the **development branch**. The
-[preview 1 download](release.md) includes the earlier CLI. Build the
-window and CLI together so they agree on the session format.
+The desktop app is part of the [preview 2 source release](release.md).
+It is experimental and has no packaged download. Build the window and
+CLI from the same checkout so they agree on the session format.
 
 ## Run the three-agent demo
 
@@ -15,7 +15,7 @@ The app needs a graphical desktop. The first build also downloads and
 compiles Rune and its graphics dependencies.
 
 ```sh
-git clone https://github.com/niklas-heer/litze.git
+git clone --branch v0.1.0-preview.2 https://github.com/niklas-heer/litze.git
 cd litze
 mise run desktop-demo
 ```

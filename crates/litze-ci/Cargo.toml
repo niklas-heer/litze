@@ -1,6 +1,6 @@
 [package]
 name = "litze-ci"
-version = "0.1.0-preview.2-dev"
+version = "0.1.0-preview.2"
 edition = "2024"
 # The base worker supports 1.85. The default morrow feature requires 1.97.
 rust-version = "1.85"

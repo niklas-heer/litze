@@ -20,9 +20,7 @@ cargo build --locked --bin litze
 cargo run --locked --example agents
 ```
 
-For the latest workspace commands, run `cargo install --locked --path .`
-from `main`. The [tagged preview](release.md#install-from-source) has
-the original workflow and stops when two drafts disagree on a file.
+To use the commands in your own project, [install preview 2](release.md#install-from-source).
 Try a small project you trust on Linux or macOS. Save a backup first.
 This is a local preview. Git keeps your history.
 
@@ -74,7 +72,7 @@ freeze a review.
 
 ## See the exact text that changed
 
-On `main`, the shortcuts agent has changed the hint from `Ctrl+F` to
+In the example, the shortcuts agent has changed the hint from `Ctrl+F` to
 `Ctrl+K`. Did it also update the key binding? Inspect the live draft
 before including it in a review. Pause that agent while Litze reads
 its files.
@@ -148,7 +146,7 @@ versions you captured. Give each saved review a new name.
 
 ## Combine edits on the same line
 
-On `main`, the [search example](../examples/agents.rs) gives both agents
+The [search example](../examples/agents.rs) gives both agents
 a reason to edit line 5 of `src/main.rs`. The API agent limits the number
 of results. The UI agent turns on the magnifying glass.
 
@@ -246,8 +244,8 @@ it won’t rewrite one you already saved.
 
 ## Keep working after a commit
 
-The following commands are available on `main`. [Preview 1](release.md)
-ends with `apply`. Use one matching build throughout a session.
+Preview 2 added `advance` and `recover`. Use one build of Litze
+throughout a session.
 
 Suppose you commit the panel and API while the API agent starts adding
 pagination. The shortcuts agent still has half a change. Pause all three
@@ -282,7 +280,7 @@ the old session and your checkout intact.
 
 ## Finish an interrupted apply
 
-On `main`, Litze saves the review identity and expected file contents as
+Litze saves the review identity and expected file contents as
 digests before the first write. If the process stops, pause writers and
 run `litze status ../search` to identify the interrupted review. Check
 `git status` and `litze diff ../search first`, then finish that review.
@@ -300,7 +298,7 @@ that combine text.
 
 ## Read session status from a tool
 
-On `main`, `litze status --json ../search` returns version 1 with the
+`litze status --json ../search` returns version 1 with the
 session identity, base commit, current Git HEAD, edits by agent, overlaps,
 reviews, borrowed file paths and commits, and any pending recovery.
 Each review’s `combined` array lists paths where Litze combined distinct
@@ -328,8 +326,8 @@ command runs, Litze stops.
   may look different in a session or fail the checks before apply.
 - Keep generated files and private configuration out of the drafts.
   Inspect new files in `status` and `diff` before applying.
-- A session pins one base. After changing Git’s `HEAD`, use `advance` on
-  `main` or start a fresh session on preview 1.
+- A session pins one base. After changing Git’s `HEAD`, use `advance`
+  or start a fresh session.
 - A process or disk failure during a multi-file apply can leave partial
   changes. Keep other writers paused during apply and recovery.
 - Treat sessions as working copies. A power loss can damage the local

@@ -50,7 +50,7 @@ when you want to keep it. The CLI can also take a file from another
 local repository at a specific commit. You get a copy, with no automatic
 updates from the other project.
 
-On the development branch, [Litze Desktop](desktop.md) shows the
+The experimental [Litze Desktop](desktop.md) shows the
 directories, overlapping paths and the saved patch together. Two agents
 can [edit the same line](agents.md#combine-edits-on-the-same-line) and
 keep both changes when they touch separate parts of it. Once

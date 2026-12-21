@@ -1,20 +1,36 @@
-# Litze developer preview 1
+# Litze developer preview 2
 
-Run two agents’ drafts together while a third agent keeps editing.
-If you like what you see, bring that version back to your Git checkout
-as unstaged changes. The agents can keep their newer drafts.
+Try the search API and results panel together while a third agent works
+on keyboard shortcuts. Even if both agents edit the same line, Litze can
+combine independent changes. Save that version as a review, run it and
+bring it back to Git while the agents keep working.
 
-[Litze v0.1.0-preview.1](https://github.com/niklas-heer/litze/releases/tag/v0.1.0-preview.1)
+[Litze v0.1.0-preview.2](https://github.com/niklas-heer/litze/releases/tag/v0.1.0-preview.2)
 is a source release for **small, trusted Git projects on Linux and macOS**.
-It includes the Rust library and the `litze` command. You need Git and a
-Rust toolchain. The checkout pins Rust 1.100.1 in
+It includes the CLI, the Rust library and the new native desktop app.
+You need Git and Rust. The checkout pins Rust 1.100.1 in
 [rust-toolchain.toml](../rust-toolchain.toml).
 
-The [development branch](https://github.com/niklas-heer/litze/tree/main)
-adds [Litze Desktop](desktop.md), [same-line merges](agents.md#combine-edits-on-the-same-line),
-[continued work after a commit](agents.md#keep-working-after-a-commit)
-and [interrupted apply recovery](agents.md#finish-an-interrupted-apply).
-The tagged download below covers preview 1.
+## What changed since preview 1
+
+- [Litze Desktop](desktop.md) shows which agents touched each file.
+  Pick their drafts, inspect a saved review and confirm exactly which
+  version to apply.
+- [Text diffs](agents.md#see-the-exact-text-that-changed) show individual
+  replacements inside a line. If two agents change the same setting
+  differently, [Litze stops](agents.md#combine-edits-on-the-same-line)
+  and leaves both drafts intact.
+- After you commit a review, [advance](agents.md#keep-working-after-a-commit)
+  carries unfinished drafts into a new session based on that commit.
+- If an apply stops partway through, [recover](agents.md#finish-an-interrupted-apply)
+  can finish the saved review. It stops if a file matches neither the
+  original nor the reviewed version.
+
+**Upgrading from preview 1?** Save important drafts in Git first. Keep
+the old build to finish existing sessions and start a fresh session with
+preview 2. Preview 2 can read sessions and reviews saved by preview 1
+in format 2. Reviews that combine distinct text edits use format 3,
+which preview 1 can’t read.
 
 ## Install from source
 
@@ -22,13 +38,13 @@ Clone the release into a new directory. With rustup, Cargo uses the
 pinned toolchain inside the checkout.
 
 ```sh
-git clone --branch v0.1.0-preview.1 https://github.com/niklas-heer/litze.git
+git clone --branch v0.1.0-preview.2 https://github.com/niklas-heer/litze.git
 cd litze
 cargo install --locked --path .
 litze --version
 ```
 
-Expect `litze 0.1.0-preview.1`. If your shell can’t find the command,
+Expect `litze 0.1.0-preview.2`. If your shell can’t find the command,
 put Cargo’s bin directory on your PATH. You can also try the
 [example without installing](agents.md#try-it-in-a-temporary-project).
 
@@ -40,27 +56,37 @@ From the same Litze checkout, run the following command.
 LITZE_BIN="$(command -v litze)" cargo run --release --locked --example agents
 ```
 
-The example creates two temporary Git repositories. It combines the
-API and panel drafts, copies an icon from the design system and runs
-the search app. Then the API agent writes a new draft. Look for
-`(changed since)` next to `api` in the second status report.
+The example creates two temporary Git repositories. Look for
+`combined text edits in src/main.rs`. One agent set `limit: 2` and the
+other set `icon: true` on the same line. The app should show two search
+results and an icon borrowed from the design system.
 
-The example checks that the original draft, panel and icon came back.
-The shortcut edit and the newer API draft stay in their own directories.
-Git’s index stays unchanged. The example removes both repositories
-when it finishes.
+The API agent then writes another draft. Look for `(changed since)` next
+to `api`. The example checks that apply brings back the reviewed code
+and leaves the Git index unchanged. It then commits those files in the
+temporary repository and carries the newer drafts into a fresh session.
+It removes the demo projects on exit.
 
-Ready to try your own project? Follow the [agent guide](agents.md).
-Use a copy you can restore. Pause selected writers during `try` and
-keep the checkout idle during `apply`. A crash can interrupt a multi-file
-apply. Inspect `git status` and compare the files with `litze diff`
-before you retry.
+## Try the desktop app
+
+With [mise](https://mise.jdx.dev/) and a graphical desktop, run this
+from the same checkout. If mise asks for trust, review
+[mise.toml](../mise.toml) before approving it.
+
+```sh
+mise run desktop-demo
+```
+
+The demo builds a matching CLI and desktop app, then opens the search
+review. Follow the [desktop guide](desktop.md) to compare drafts.
+To open your own project, run `mise run desktop`.
 
 ## What this preview covers
 
 | Interface | What you can use | Compatibility |
 | --- | --- | --- |
-| [Agent workspaces](agents.md) | `start`, `status`, `try`, `diff` and `apply` | Keep one build for the life of a session. Terminal output and saved files can change between previews. |
+| [Agent workspaces](agents.md) | `start`, `status`, `try`, `diff`, `apply`, `recover` and `advance` | Keep one build for the life of a session. Terminal output and saved files can change between previews. |
+| [Desktop](desktop.md) | Create and reopen sessions, review drafts, apply changes and continue after a commit | Build the app and CLI from the same tag. |
 | [JSON commands](cli.md) | Compose, verify, diagnose and explain conflicts | Use requests and responses with `"version": 1`. Pin this tag if you rely on specific fields, error codes or exit statuses. |
 | [Rust library](../src/lib.rs) | Fork a snapshot, freeze changes, combine them, resolve conflicts and check the result | Pin the Git tag in Cargo. Public types, method signatures and ID encodings may change in a later preview. |
 
@@ -73,7 +99,7 @@ To use the library in a Rust project, add this entry to its Cargo
 manifest under `[dependencies]`.
 
 ```toml
-litze = { git = "https://github.com/niklas-heer/litze.git", tag = "v0.1.0-preview.1" }
+litze = { git = "https://github.com/niklas-heer/litze.git", tag = "v0.1.0-preview.2" }
 ```
 
 ## Other experiments in the repository
@@ -100,10 +126,13 @@ agent directories. Each agent and review gets a full copy of the project.
 
 ## Before trusting a project to Litze
 
-Preview 1 keeps a session on one base commit. On `main`, you can carry
-drafts to a fresh session and finish an interrupted apply. Both workflows
-assume a single user, trusted agents and a quiet checkout during writes.
-They still need broader testing on real projects.
+Use a project you can restore. Pause the selected agents while `try`
+reads their files. Pause all agents for `advance` and keep the checkout
+idle during `apply` and `recover`. An interrupted apply can leave some
+files changed. Run `litze status SESSION` before resuming.
+
+A clean text merge can still change how your code behaves. Run your
+tests in the review directory before you apply it.
 
 Before a stable release, we need tested backups and upgrades, support for
 more Git file types, permissions for collaborators and evidence from
