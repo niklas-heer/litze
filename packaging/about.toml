@@ -1,0 +1,210 @@
+# cargo-about configuration for the third-party notices shipped with the
+# Litze CLI and Litze Desktop. packaging/notices.sh passes it explicitly.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "BSL-1.0",
+    "CC0-1.0",
+    "MPL-2.0",
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+    "MIT-0",
+    "0BSD",
+    "Unlicense",
+    "CDLA-Permissive-2.0",
+    "NCSA",
+]
+targets = ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+
+# Rune is a Git dependency whose crates carry no license file of their own.
+# Point each at the repository's root LICENSE.
+
+[rune.clarify]
+license = "MIT"
+[[rune.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-core.clarify]
+license = "MIT"
+[[rune-core.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-edit.clarify]
+license = "MIT"
+[[rune-edit.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-gpu.clarify]
+license = "MIT"
+[[rune-gpu.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-image.clarify]
+license = "MIT"
+[[rune-image.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-justify.clarify]
+license = "MIT"
+[[rune-justify.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-media.clarify]
+license = "MIT"
+[[rune-media.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-motion.clarify]
+license = "MIT"
+[[rune-motion.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-paint.clarify]
+license = "MIT"
+[[rune-paint.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-preview.clarify]
+license = "MIT"
+[[rune-preview.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-spell.clarify]
+license = "MIT"
+[[rune-spell.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-staging.clarify]
+license = "MIT"
+[[rune-staging.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-taffy.clarify]
+license = "MIT"
+[[rune-taffy.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-text.clarify]
+license = "MIT"
+[[rune-text.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-transfer.clarify]
+license = "MIT"
+[[rune-transfer.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[procwatch.clarify]
+license = "MIT"
+[[procwatch.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+# Registry crates whose packaged license file cargo-about cannot match on its own,
+# or which ship none while the upstream repository at the published commit does.
+[objc-sys.clarify]
+license = "MIT"
+[[objc-sys.clarify.git]]
+path = "LICENSE.txt"
+license = "MIT"
+checksum = "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5"
+
+[taffy.clarify]
+license = "MIT"
+[[taffy.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "f97daf1a0124413dccf399a4e6626b4b74acd05282f80b6d64ac82225650b77a"
+
+[profiling.clarify]
+license = "MIT OR Apache-2.0"
+[[profiling.clarify.git]]
+path = "LICENSE-MIT"
+license = "MIT"
+checksum = "c8167fdeeed46d3f244d3f85c5bf998ce889343691c32be2c61a8bc4b5c08333"
+
+[accesskit.clarify]
+license = "MIT OR Apache-2.0"
+[[accesskit.clarify.git]]
+path = "LICENSE-MIT"
+license = "MIT"
+checksum = "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+
+[accesskit_consumer.clarify]
+license = "MIT OR Apache-2.0"
+[[accesskit_consumer.clarify.git]]
+path = "LICENSE-MIT"
+license = "MIT"
+checksum = "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+
+[wayland-protocols-plasma.clarify]
+license = "MIT"
+[[wayland-protocols-plasma.clarify.files]]
+path = "LICENSE.txt"
+license = "MIT"
+checksum = "1cb6f4dee8c649f175736380495f0af0c753c87f22d50931692968bb24bf2161"
+
+[libm.clarify]
+license = "MIT"
+[[libm.clarify.files]]
+path = "LICENSE.txt"
+license = "MIT"
+checksum = "3823dda7cf046602f4b4e77ec8e227863dc4736037cc85bb33d9f19febe16bb7"
+
+[dpi.clarify]
+license = "Apache-2.0 AND MIT"
+[[dpi.clarify.files]]
+path = "LICENSE"
+license = "Apache-2.0"
+checksum = "6dc0e068dcf3a5bc8e054205b85b7720e1d49265bbc64bf515d2cf79197df69a"
+[[dpi.clarify.files]]
+path = "LICENSE-LIBM-MIT"
+license = "MIT"
+checksum = "9eff396a99bafd208e7126602420d6864f6066c08b84485a5b032320a9c01997"
+
+[litze-desktop.clarify]
+license = "MIT"
+[[litze-desktop.clarify.files]]
+path = "../LICENSE"
+license = "MIT"
+checksum = "e465ddb23e74dabf12737eae721de5800cefd806354c52e7750f49e1a5e7367f"

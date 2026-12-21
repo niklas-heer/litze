@@ -1,0 +1,91 @@
+name: Desktop packages
+
+# Build native desktop archives from an existing release tag. The packaging
+# tools come from the dispatched ref; the product comes from the tag.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to package, for example v0.1.0-preview.2"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            platform: linux-x86_64
+          - os: macos-15
+            platform: macos-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      TAG: ${{ inputs.tag }}
+      CARGO_TERM_COLOR: always
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "2"
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+      # Never read the tag's or the tools' mise.toml; only cargo-about comes from mise.
+      MISE_IGNORED_CONFIG_PATHS: ${{ github.workspace }}/mise.toml:${{ github.workspace }}/source/mise.toml
+    steps:
+      - name: Validate tag
+        run: |
+          pattern='^v[0-9]+\.[0-9]+\.[0-9]+(-preview\.[0-9]+)?$'
+          if ! [[ "$TAG" =~ $pattern ]]; then
+            echo "::error::tag must look like v0.1.0-preview.2"
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          path: source
+          persist-credentials: false
+
+      - name: Check tag matches the crate version
+        run: |
+          version=$(sed -n '/^\[package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' source/Cargo.toml | head -n 1)
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::tag $TAG does not match Cargo.toml version $version"
+            exit 1
+          fi
+
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        with:
+          version: 2026.9.5
+          install: false
+
+      - name: Install cargo-about
+        run: mise install github:EmbarkStudios/cargo-about@0.9.2
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Install Rust from the tag's toolchain file
+        working-directory: source
+        run: |
+          rustup toolchain install
+          rustc --version
+          cargo --version
+
+      - name: Build, package and smoke test
+        run: |
+          mkdir -p "$PWD/scratch/product-tmp"
+          export TMPDIR="$PWD/scratch/product-tmp"
+          bash packaging/build.sh source dist
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: litze-${{ inputs.tag }}-${{ matrix.platform }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
