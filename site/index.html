@@ -3,16 +3,16 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Litze · Try your agents’ changes together</title>
+    <title>Litze · Test your agents’ work together</title>
     <meta
       name="description"
-      content="Try the API and panel together while a third agent works on shortcuts. Save a version you can run again and bring its edits back to Git."
+      content="Test two coding agents’ changes together without a temporary commit. Run the drafts you pick in a separate folder and apply the exact edits that passed. Desktop app and CLI for Linux and macOS."
     />
-    <meta property="og:title" content="Litze · Try your agents’ changes together" />
+    <meta property="og:title" content="Litze · Test your agents’ work together. Keep the version that passed." />
     <link rel="canonical" href="https://litze.nheer.io/" />
     <meta property="og:url" content="https://litze.nheer.io/" />
     <meta property="og:type" content="website" />
-    <meta property="og:description" content="Freeze two agents’ current files as a named review, test them together and apply what you tested. No temporary commits, no extra branches or remotes." />
+    <meta property="og:description" content="Pick the drafts you want, test them in a separate folder and apply the exact edits you tested, even after an agent breaks its next draft. No temporary commits." />
     <meta property="og:image" content="https://litze.nheer.io/preview.png" />
     <meta property="og:image:alt" content="Litze. Try your agents’ work together." />
     <meta name="theme-color" content="#fcf9ef" />
@@ -35,7 +35,7 @@
       >
       <nav aria-label="Site">
         <a href="#demo">Demo</a>
-        <a href="#today">Today</a>
+        <a class="nav-benefits" href="#benefits">Benefits</a>
         <a href="/docs/">Docs</a>
         <a class="repo" href="https://github.com/niklas-heer/litze"
           >GitHub <span aria-hidden="true">↗</span></a
@@ -46,92 +46,139 @@
     <main id="main">
       <section class="hero wrap" aria-labelledby="hero-title">
         <div class="hero-copy">
-          <p class="eyebrow"><span class="dot"></span>Version control · Rust preview</p>
+          <p class="eyebrow"><span class="dot"></span>Litze · Preview 2 for Linux &amp; macOS</p>
           <h1 id="hero-title">
-            Try your agents’
-            <span class="turn">work together.</span>
+            Test your agents’ work together.
+            <span class="turn">Keep the version that passed.</span>
           </h1>
           <p class="lede">
-            Give each agent its own directory. Run the new search panel
-            with the API, leave out the unfinished shortcuts and bring
-            back just the version you tried. No temporary commits required.
+            Pick the drafts you want and test them in a separate folder.
+            Apply the exact edits you tested, even after an agent breaks
+            its next draft.
           </p>
           <div class="cta">
             <a class="button" href="#demo"
-              >Try the demo <span aria-hidden="true">↓</span></a
+              >Try the browser demo <span aria-hidden="true">↓</span></a
             >
             <a class="text-link" href="#desktop">Download preview 2</a>
-            <a class="text-link" href="/docs/release/#install-from-source">Build the CLI from source</a>
           </div>
+          <p class="cta-note">Desktop app and CLI for Linux &amp; Apple Silicon Macs. Requires Git. No Rust needed.</p>
         </div>
-        <img
-          class="braid"
-          src="braid.svg"
-          alt="Red, gold and blue strands weave into one braid."
-          width="820"
-          height="490"
-          fetchpriority="high"
-        />
+
+        <figure class="decision" aria-labelledby="decision-title">
+          <div class="decision-head">
+            <p class="decision-title" id="decision-title">Review “first”</p>
+            <span class="state is-frozen">frozen</span>
+          </div>
+          <table class="decision-table">
+            <caption class="visually-hidden">Each agent’s current draft compared with the draft saved in review first</caption>
+            <thead>
+              <tr>
+                <th scope="col">Agent</th>
+                <th scope="col">Current</th>
+                <th scope="col">In “first”</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="c-api">
+                <th scope="row">api</th>
+                <td><span class="cur is-broken">Draft 3 <span class="why-note">(broke build)</span></span></td>
+                <td><span class="kept">Draft 2 <span aria-hidden="true">✓</span></span></td>
+              </tr>
+              <tr class="c-ui">
+                <th scope="row">ui</th>
+                <td><span class="cur">Draft 1</span></td>
+                <td><span class="kept">Draft 1 <span aria-hidden="true">✓</span></span></td>
+              </tr>
+              <tr class="c-keys">
+                <th scope="row">shortcuts</th>
+                <td><span class="cur">In progress</span></td>
+                <td><span class="left-out">Left out</span></td>
+              </tr>
+            </tbody>
+          </table>
+          <figcaption class="decision-foot">
+            <p class="decision-action"><b>Apply “first”</b> <span aria-hidden="true">→</span><span class="visually-hidden">writes</span> api draft 2 + ui draft 1 as unstaged Git changes.</p>
+            <p class="decision-rest">api draft 3 and shortcuts stay untouched in their folders.</p>
+          </figcaption>
+        </figure>
       </section>
 
-      <section class="story wrap" aria-labelledby="story-title">
-        <h2 id="story-title" class="visually-hidden">A day with three agents</h2>
-        <ol class="steps">
-          <li class="step s-start">
-            <span class="step-n">1</span>
-            <p class="step-who">start</p>
-            <p class="step-what">Each agent gets the last commit</p>
-            <p class="step-check"><code>litze start ../search api ui shortcuts</code></p>
-          </li>
-          <li class="step s-work">
-            <span class="step-n">2</span>
-            <p class="step-who">work</p>
-            <p class="step-what">Agents edit their own copies</p>
-            <p class="step-check"><code>litze status ../search</code></p>
-          </li>
-          <li class="step s-try">
-            <span class="step-n">3</span>
-            <p class="step-who">try</p>
-            <p class="step-what">Save api and ui as <b>first</b></p>
-            <p class="step-check"><code>litze try ../search first api ui</code></p>
-          </li>
-          <li class="step s-apply">
-            <span class="step-n">4</span>
-            <p class="step-who">apply</p>
-            <p class="step-what">Keep the reviewed edits</p>
-            <p class="step-check"><code>litze apply ../search first</code></p>
-          </li>
-        </ol>
-        <div class="why">
-          <p>
-            You are adding project search to an app. Three agents work at
-            once. <b>api</b> writes the query endpoint in
-            <code>src/search.rs</code>, <b>ui</b> builds the results panel in
-            <code>src/panel.rs</code> and <b>shortcuts</b> binds the keys in
-            <code>src/keys.rs</code>. api and ui also share one line in
-            <code>src/main.rs</code>: api sets the result limit and ui turns on
-            the icon. While the shortcut is unfinished, you want to run the
-            endpoint and the panel together.
-          </p>
-          <p>
-            Git worktrees keep edits apart. You still have to remember
-            which branch has which draft and what you tried together.
-            Litze saves the combination by name. When the API agent changes
-            the response format tomorrow, you can still run today’s panel
-            with today’s API.
+      <section id="benefits" class="benefits wrap" aria-labelledby="benefits-title">
+        <div class="section-head">
+          <p class="eyebrow"><span class="dot"></span>Day-to-day workflow</p>
+          <h2 id="benefits-title">What Litze adds to Git worktrees</h2>
+          <p class="section-lede">
+            Git worktrees already give each agent a separate checkout. Litze
+            handles what happens next: saving a combination of uncommitted
+            drafts, running it, and coming back to it after the agents keep
+            editing.
           </p>
         </div>
+        <ul class="benefit-list">
+          <li class="benefit b-combine">
+            <h3>Combine drafts without branch juggling</h3>
+            <p>
+              Run the API and UI drafts together while unfinished work stays
+              out. Borrow a file from another local repository’s latest
+              commit if you need it. Litze records the commit it came from.
+            </p>
+          </li>
+          <li class="benefit b-keep">
+            <h3>Keep the version that passed</h3>
+            <p>
+              Agents keep working as soon as you save a review. If an agent
+              breaks the build in its next draft, Litze flags what changed.
+              It still applies the exact edits you tested, as unstaged Git
+              changes.
+            </p>
+          </li>
+          <li class="benefit b-merge">
+            <h3>Fewer conflicts, faster review</h3>
+            <p>
+              Litze combines independent edits on the same line. Competing
+              edits stop and name the file.
+            </p>
+            <pre class="mini-diff" aria-label="Combined line in src/main.rs"><code><span class="del">- limit: 0, icon: false</span>
+<span class="add">+ <mark class="tok c-api">limit: 2</mark>, <mark class="tok c-ui">icon: true</mark></span></code></pre>
+            <p class="benefit-more">
+              Character-level diffs also pinpoint a one-letter change, such
+              as a shortcut label whose key binding nobody changed.
+            </p>
+          </li>
+          <li class="benefit b-advance">
+            <h3>Commit what’s ready and keep going</h3>
+            <p>
+              After you commit in Git, Litze starts a new session from that
+              commit. It carries forward compatible drafts and flags
+              conflicts.
+            </p>
+          </li>
+          <li class="benefit b-git">
+            <h3>Keep Git and your agents</h3>
+            <p>
+              Use Litze Desktop or the CLI. Any coding agent that edits plain
+              folders works as is. Git keeps your history, and Litze never
+              stages or commits for you.
+            </p>
+          </li>
+        </ul>
       </section>
 
       <section id="demo" class="demo" aria-labelledby="demo-title">
         <div class="wrap">
           <div class="section-head">
-            <p class="eyebrow"><span class="dot"></span>Interactive example</p>
-            <h2 id="demo-title">Which drafts do you want to try?</h2>
+            <p class="eyebrow"><span class="dot"></span>Try it in your browser</p>
+            <h2 id="demo-title">Which version comes back?</h2>
             <p class="section-lede">
-              Save a review called <b>first</b> with the API and the panel.
-              Then click <b>Next draft</b> on the API. Which version will
-              you get if you apply the review?
+              Test the core loop in 15 seconds. Save <b>first</b> with api and
+              ui, click <b>Next draft</b> on api and see which version the
+              review keeps.
+            </p>
+            <p class="demo-extra">
+              Optional: pick <b>Borrow an icon</b> to add a file from another
+              repository, or <b>ui also changes the limit</b> to watch Litze
+              stop on a conflict.
             </p>
             <p class="sim-note">
               Browser simulation. The commands and files are examples. Nothing runs on your project.
@@ -287,27 +334,26 @@ litze diff ../search first
 
       <section class="desktop wrap" id="desktop" aria-labelledby="desktop-title">
         <div class="section-head">
-          <p class="eyebrow"><span class="dot"></span>Litze Desktop · Experimental</p>
-          <h2 id="desktop-title">The API changed again. Which version did you try?</h2>
+          <p class="eyebrow"><span class="dot"></span>Litze Desktop · Preview 2</p>
+          <h2 id="desktop-title">See every agent and every review in one window</h2>
           <p class="section-lede">
-            Open <b>first</b> to see the code you ran. The API agent has
-            since changed how results are ranked. Keep the panel and API
-            you tried together, then carry the new ranking into the next
-            round of work. Open the shortcuts draft separately and
-            <a href="/docs/desktop/#spot-a-one-letter-edit">see the single letter</a>
-            that changed in the hint.
+            Open Litze Desktop in the morning to see which agent touched
+            which file and who has moved on since your last review. Open a
+            review to see the exact code you ran, or a live draft to
+            <a href="/docs/desktop/#spot-a-one-letter-edit">spot a one-letter edit</a>.
           </p>
         </div>
         <div class="downloads" role="group" aria-labelledby="downloads-title">
           <div class="downloads-head">
             <h3 id="downloads-title">Download preview 2</h3>
-            <p>Each download includes Litze Desktop and the <code>litze</code> command line. Both need Git.</p>
+            <p>Each download includes Litze Desktop and the <code>litze</code> command line. Both need Git. You don’t need Rust.</p>
           </div>
           <ul class="download-list">
             <li class="download">
               <p class="platform"><b>Linux</b><span>x86_64 · glibc 2.35 or newer · Vulkan</span></p>
               <a class="button" href="https://github.com/niklas-heer/litze/releases/download/v0.1.0-preview.2/litze-0.1.0-preview.2-linux-x86_64.tar.gz"
                 aria-label="Download Litze preview 2 for Linux x86_64 (.tar.gz)">Download <span class="ext">.tar.gz</span></a>
+              <p class="download-req">Also needs fontconfig and xkbcommon. Under X11 it needs libxkbcommon-x11 too.</p>
             </li>
             <li class="download">
               <p class="platform"><b>macOS</b><span>Apple Silicon · macOS 14 or newer</span></p>
@@ -333,28 +379,27 @@ litze diff ../search first
       <section id="today" class="today wrap" aria-labelledby="today-title">
         <div class="section-head">
           <p class="eyebrow"><span class="dot"></span>Status</p>
-          <h2 id="today-title">What works today, and where it is going</h2>
+          <h2 id="today-title">Limits in preview 2, and where Litze is headed</h2>
           <p class="section-lede">
-            <a href="/docs/release/">Litze v0.1.0-preview.2</a> includes the Rust
-            library, the command line and an experimental desktop app.
-            <a href="#desktop">Download it</a> for Linux or Apple Silicon Macs.
-            Start with a small project you trust. Git still keeps your history.
+            <a href="/docs/release/">Litze v0.1.0-preview.2</a> includes the
+            desktop app, the command line and the Rust library behind them.
+            Start with a small Git project you trust.
           </p>
         </div>
         <div class="columns">
           <article class="col now">
-            <h3>Try today</h3>
+            <h3>Preview 2 today</h3>
             <ul>
-              <li><b>Agent sessions.</b> Give each agent a plain copy of HEAD, list what every agent changed and freeze the ones you pick as a named review.</li>
-              <li><b>Borrowed files.</b> Add a file from another local repository to a review. Litze records where it came from and stops depending on that repository.</li>
-              <li><b>Apply what you tested.</b> Write the frozen files into your checkout when the affected files still match HEAD. Staging and commits stay yours.</li>
-              <li><b>Conflicts you decide.</b> Litze combines edits to separate parts of the same line. When two drafts set competing values, it saves nothing and names the file for you to resolve.</li>
-              <li><b>Keep going after a commit.</b> Carry each agent’s unfinished work into a fresh session and finish an apply that stopped partway.</li>
-              <li><b>Rust library.</b> Fork snapshots, freeze revisions and combine the ones you pick, all in memory.</li>
+              <li><b>Plain copies.</b> Each agent gets a plain copy of <code>HEAD</code>. Litze doesn’t import existing Git worktrees or launch agents for you.</li>
+              <li><b>Small, trusted projects.</b> Each agent and each review is a full copy of the project.</li>
+              <li><b>Short pauses.</b> Pause the selected agents while <code>try</code> copies their files. Pause all agents for <code>advance</code> and point them at their new folders.</li>
+              <li><b>Your build, your tests.</b> You run them in the review folder. <code>apply</code> checks <code>HEAD</code> and the affected files before it writes. <code>recover</code> finishes an interrupted apply.</li>
+              <li><b>Conflicts you decide.</b> Litze combines independent edits on one line and keeps identical edits once. Different replacements for the same value stop for your decision.</li>
+              <li><b>Git keeps your history.</b> You decide what to stage and commit.</li>
             </ul>
           </article>
           <article class="col next">
-            <h3>The vision</h3>
+            <h3>Where Litze is headed</h3>
             <p>
               Open any agent’s current work from your editor, choose
               <em>Try with my edits</em> and keep typing while it builds.
@@ -362,7 +407,7 @@ litze diff ../search first
               their work back.
             </p>
             <p>
-              Today you start the agents and choose their directories. We are working
+              Today you start the agents and choose their folders. We are working
               toward an editor workflow that also lets you try a library
               change in every project that uses it.
             </p>
@@ -375,7 +420,7 @@ litze diff ../search first
         <h2 id="docs-title">Read more</h2>
         <ul class="doc-links">
           <li><a href="/docs/agents/"><b>Work with agents</b><span>Sessions, reviews, borrowing and apply.</span></a></li>
-          <li><a href="/docs/"><b>Docs</b><span>Start with the command line and guides.</span></a></li>
+          <li><a href="/docs/desktop/"><b>Litze Desktop</b><span>Install, start a session and review drafts.</span></a></li>
           <li><a href="/docs/cli/"><b>CLI reference</b><span>JSON commands, checks and errors.</span></a></li>
           <li><a href="/docs/vision/"><b>Vision</b><span>The design we are working toward.</span></a></li>
           <li><a href="/docs/release/"><b>Developer preview 2</b><span>Release notes, source builds and the example.</span></a></li>
@@ -384,14 +429,24 @@ litze diff ../search first
       </section>
 
       <section class="name wrap" aria-labelledby="name-title">
-        <h2 id="name-title">Why “Litze”?</h2>
-        <p>
-          In German, a
-          <a href="https://www.duden.de/rechtschreibung/Litze"><i>Litze</i></a>
-          (LIT-suh) is a flexible wire made of fine strands. Each agent’s
-          work is a strand. A review twists the ones you pick into one copy
-          you can test.
-        </p>
+        <div class="name-copy">
+          <h2 id="name-title">Why “Litze”?</h2>
+          <p>
+            In German, a
+            <a href="https://www.duden.de/rechtschreibung/Litze"><i>Litze</i></a>
+            (LIT-suh) is a flexible wire made of fine strands. Each agent’s
+            work is a strand. A review twists the ones you pick into one copy
+            you can test.
+          </p>
+        </div>
+        <img
+          class="braid"
+          src="braid.svg"
+          alt="Red, gold and blue strands weave into one braid."
+          width="820"
+          height="490"
+          loading="lazy"
+        />
       </section>
     </main>
 

@@ -1,162 +1,163 @@
 # <img src="site/mark.svg" alt="" width="34" height="34"> Litze
 
-**Try two agents’ changes together while the others keep working.**
+**Test two agents’ changes together without a temporary commit.**
 
-You’ve got three agents adding search to an app. One is building the API,
-one the panel, one the keyboard shortcuts. You want to run the panel
-against the API now. The shortcuts can wait. And the icon you want is
-already in another repository.
+Pick the drafts you want, leave unfinished work out and test them in a
+separate folder. Then apply the exact edits you tested, even if an agent
+has already moved on and broken the build.
 
-Git worktrees give each agent a place to edit. You still have to figure
-out which drafts to bring together, how to try them and which versions
-you actually saw. Litze is an experimental version control toolkit for
-that part of the day.
+Litze works alongside Git. Preview 2 is a native desktop app and CLI for
+Linux x86_64 and Apple Silicon Macs. You need Git. You don’t need Rust.
 
-Litze lets you freeze a selection of edits without asking everyone for
-a commit. Try another combination while the first one stays available.
-An agent’s next edit stays in its own workspace.
+[Try the browser demo](https://litze.nheer.io/#demo) ·
+[Download preview 2](#download-litze-desktop) ·
+[Docs](https://litze.nheer.io/docs/) ·
+[Vision](docs/vision.md)
 
-[Try the interactive demo](https://litze.nheer.io/#demo) ·
-[Documentation](https://litze.nheer.io/docs/) ·
-[Vision](docs/vision.md) · [Download preview 2](docs/desktop.md#download-preview-2)
+## What Litze adds to Git worktrees
+
+Git worktrees already give each agent a separate checkout. Litze handles
+what happens next: saving a combination of uncommitted drafts, running it,
+and coming back to it after the agents keep editing.
+
+- **Combine drafts without branch juggling.** Run the API and UI drafts
+  together while unfinished work stays out. Borrow a file from another
+  local repository’s latest commit if you need it. Litze records the
+  commit it came from.
+- **Keep the version that passed.** Agents can keep working as soon as
+  you save a review. If an agent breaks the build in its next draft,
+  Litze flags what changed. It still applies the exact edits you tested,
+  as unstaged Git changes.
+- **Fewer conflicts, faster review.** Litze combines independent edits on
+  the same line. Competing edits stop and name the file. Character-level
+  diffs pinpoint a one-letter change, such as a new shortcut label whose
+  key binding nobody changed.
+- **Commit what’s ready and keep going.** After you commit in Git,
+  `advance` starts a new session from that commit. Litze carries forward
+  compatible drafts and flags conflicts.
+- **Keep Git and your agents.** Use Litze Desktop or the CLI. Any coding
+  agent that edits plain folders works as is. Git keeps your history,
+  and Litze never stages or commits for you.
 
 ## Download Litze Desktop
 
-**[Linux x86_64](https://github.com/niklas-heer/litze/releases/download/v0.1.0-preview.2/litze-0.1.0-preview.2-linux-x86_64.tar.gz)** ·
-**[macOS Apple Silicon](https://github.com/niklas-heer/litze/releases/download/v0.1.0-preview.2/Litze-0.1.0-preview.2-macos-arm64.zip)** ·
-[Installation and checksums](docs/desktop.md#download-preview-2)
+**[Linux x86_64 (.tar.gz)](https://github.com/niklas-heer/litze/releases/download/v0.1.0-preview.2/litze-0.1.0-preview.2-linux-x86_64.tar.gz)** ·
+**[macOS Apple Silicon (.zip)](https://github.com/niklas-heer/litze/releases/download/v0.1.0-preview.2/Litze-0.1.0-preview.2-macos-arm64.zip)** ·
+[Install instructions and checksums](docs/desktop.md#download-preview-2)
 
-Preview 2 includes the desktop app and its matching CLI. You need Git.
-Linux requires glibc 2.35 or newer and Vulkan. The Mac build requires
-macOS 14 or newer. It has an ad hoc signature and Apple hasn’t notarized
-it, so macOS may block it.
+Each download contains Litze Desktop and the matching `litze` command.
+Both need Git.
 
-Open **New session** and choose a small Git project you trust.
-Give each coding agent a directory. When the API and panel are ready,
-select both agents and freeze a review. The [desktop guide](docs/desktop.md)
-also shows how to [run the search demo from source](docs/desktop.md#run-the-three-agent-demo).
+- **Linux:** glibc 2.35 or newer, Vulkan, fontconfig and xkbcommon.
+  X11 also needs libxkbcommon-x11.
+- **macOS:** macOS 14 or newer on Apple Silicon. The app has an ad hoc
+  signature and Apple hasn’t notarized it, so macOS may block the first
+  launch.
+
+Open **New session**, choose a small Git project you trust and point each
+coding agent at its folder. When the API and panel are ready, select both
+agents and save a review.
 
 [![Litze Desktop showing the frozen search patch, a borrowed icon and a newer API draft](site/desktop.png)](docs/desktop.md)
 
-## Give each agent a directory
+## 60-second CLI workflow
 
-Try [v0.1.0-preview.2](https://github.com/niklas-heer/litze/releases/tag/v0.1.0-preview.2)
-on Linux or macOS with Git and Rust. Start with the [agents example](examples/agents.rs).
-It creates two temporary repositories, makes the three agents’ edits,
-builds the search app and checks which files come back.
+Put the bundled `litze` command [on your PATH](docs/desktop.md#start-a-session)
+and run each command from the root of your Git checkout. The example
+follows three agents adding search to an app: `api`, `ui` and `shortcuts`.
 
-```sh
-git clone --branch v0.1.0-preview.2 https://github.com/niklas-heer/litze.git
-cd litze
-cargo build --locked --bin litze
-cargo run --locked --example agents
-```
-
-Look for `(changed since)` next to `api`. The app ran with the first draft.
-The example checks that you got that draft back while the newer one
-stayed in the agent’s directory.
-
-For your own project, [install Litze](docs/release.md)
-and run this from the root of a small Git checkout.
+**1. Give each agent a folder.**
 
 ```sh
 litze start ../search api ui shortcuts
 ```
 
-Point your coding agents at `../search/api`, `../search/ui` and
-`../search/shortcuts`. Each gets a copy of the last commit. Your local
-edits stay in your checkout. The agents just save files.
+Each folder gets a plain copy of your last commit. Point your agents at
+`../search/api`, `../search/ui` and `../search/shortcuts`. Your own
+uncommitted edits stay in your checkout.
 
-## Try the panel with the API
+**2. See what changed, down to the letter.**
 
 ```sh
 litze status ../search
-litze try ../search first api ui
-litze diff ../search first
+litze diff ../search --agent shortcuts --edits
 ```
-
-Ask those two agents to pause writes while `try` takes the snapshot.
-Open **`../search/reviews/first`** and run the app there. The shortcuts
-are still in progress, so you left them out. The API agent can change
-the response format again while you look at the first version.
-Run `litze status ../search` again. The review now marks the API draft
-as `(changed since)` so you can see exactly who moved on.
-
-## When two agents edit the same line
-
-The [search example](examples/agents.rs) starts with
-`limit: 0, icon: false` in `src/main.rs`. The API agent sets the limit
-to two results. The UI agent enables the icon. Litze reports the shared
-file and combines both edits when you freeze the review.
-
-```diff
--const VIEW: panel::View = panel::View { limit: 0, icon: false };
-+const VIEW: panel::View = panel::View { limit: 2, icon: true };
-```
-
-If both agents choose different limits, Litze stops. You can
-[inspect each draft](docs/agents.md#combine-edits-on-the-same-line)
-and ask one agent to revise it.
-
-## Check one letter in a live draft
-
-Run `litze diff ../search --agent shortcuts --edits`.
-The example shows the entire change to the shortcut hint.
 
 ```text
 modified src/keys.rs
   2:22 → 2:22  "F" → "K"
 ```
 
-The hint now says `Ctrl+K`. The binding hasn't changed. Leave that draft
-out while you review the panel. Use `litze diff ../search first --edits`
-for a saved review or [get the exact ranges as JSON](docs/agents.md#see-the-exact-text-that-changed).
+The shortcut hint now says `Ctrl+K`, but the binding hasn’t changed.
+Leave that draft out for now.
 
-## Bring in the icon
+**3. Save the drafts you want as a review.**
 
-Suppose you have a design system checked out next to your app. Try
-the current drafts with one file from that project’s latest commit.
+Pause the API and UI agents while Litze copies their files. The shortcuts
+agent keeps working. Include `--from` to bring in a file from another
+local repository’s latest commit.
 
 ```sh
-litze try ../search with-icon api ui \
+litze try ../search first api ui \
   --from ../design-system icons/search.svg assets/search.svg
 ```
 
-Open `../search/reviews/with-icon`. This review has the icon **and**
-any changes the API and UI agents made since `first`. Both versions
-are available side by side.
+Both agents changed one line in `src/main.rs`. Litze combines the two
+settings.
 
-Prefer the original? Back in your project, take just that version.
+```diff
+-const VIEW: panel::View = panel::View { limit: 0, icon: false };
++const VIEW: panel::View = panel::View { limit: 2, icon: true };
+```
+
+If they had set different limits, Litze would stop and name the file.
+Run your build and tests in `../search/reviews/first`.
+
+**4. Apply the version that passed.**
 
 ```sh
 litze apply ../search first
 git status --short
 ```
 
-You get unstaged changes. Your other local edits, the newer API draft
-and the shortcuts stay where they were. You still decide what to commit.
+You get the edits from `first` as unstaged changes, even if the API agent
+has written a broken draft since. Litze checks `HEAD` and the affected
+files before it writes. If an apply stops partway,
+`litze recover ../search first` finishes it.
 
-[Read the workspace guide](docs/agents.md) before trying this on real work.
-The preview uses full copies of regular files. It requires a stable
-checkout during apply.
+**5. Commit, then keep going.**
 
-## Keep the next draft after a commit
-
-Suppose you committed `first` and the API agent already added
-pagination. Pause all three agents and run these commands from the original
-checkout.
+After you commit `first`, pause all agents.
 
 ```sh
 litze advance ../search ../next --after first
-litze status ../next
 ```
 
-The API agent keeps pagination. The shortcuts agent gets the new API and
-panel alongside its unfinished work. Point the agents at their directories
-under `../next`. You can still open the old reviews under `../search`.
+Each agent gets a folder under `../next` with the new commit plus its
+compatible unfinished and newer drafts. If a draft conflicts with the
+commit, Litze flags it. Point the agents at their new folders. The old
+reviews stay in `../search`.
 
-If a process stops partway through apply, [finish the interrupted review](docs/agents.md#finish-an-interrupted-apply)
-before moving on.
+## Limits in preview 2
+
+- Litze makes plain copies from `HEAD`. It doesn’t import existing Git
+  worktrees or launch agents for you.
+- Each agent and each review gets a full copy. Start with a small Git
+  project you trust.
+- Pause the selected agents while `try` copies their files. Pause all
+  agents for `advance`. Keep other writers out of your checkout during
+  `apply` and `recover`.
+- You run the build and tests in the review folder. Litze doesn’t run
+  project code for you.
+- Litze combines independent edits on one line and keeps identical edits
+  once. Different replacements for the same value stop for your decision.
+- Git keeps your history. You decide what to stage and commit.
+
+Read the guides before trying Litze on real work:
+[Work with agents](docs/agents.md) ·
+[Litze Desktop](docs/desktop.md) ·
+[Release notes and source builds](docs/release.md) ·
+[Vision](docs/vision.md)
 
 ## How the Rust library works
 
@@ -179,15 +180,11 @@ that ID, even if the merge rules have changed. The original `compose`,
 explicit decisions, JSON composition and store releases retain their
 whole-file rules.
 
-In German, a *Litze* (LIT-suh) is a flexible wire made of fine strands.
-You can follow each strand through the braid. Litze keeps each contributor’s
-revision identifiable even when you test several together.
-
 The [runnable Rust example](examples/review.rs) tests two revisions
 while a newer edit stays private. The [JSON interface](docs/cli.md)
 can also [isolate edits that fail together](docs/cli.md#diagnose).
 
-## What you can use today
+## Other experiments
 
 The [developer preview](docs/release.md) covers the Rust library, the
 `litze` command and the experimental desktop app. The other crates are
@@ -202,12 +199,6 @@ Keep your existing Git repository as the project history.
 | [litze-sync](docs/sync.md) | Exchange missing records locally or over SSH | Peers can read every saved draft. Pause writers during sync. |
 | [litze-mount](docs/mount.md) | Open two directories on one snapshot and [hold a draft](docs/collection.md) | Linux FUSE, regular files, whole-file reads and private edits. |
 | [litze-ci](docs/delivery.md) | [Select checks](docs/policies.md), run a plan and promote its tested artifact | Trusted workers and one local artifact. Container builds require rootless Podman on Linux. |
-
-The [vision](docs/vision.md) is to try a teammate’s checkpoint with your
-own edits directly from the editor. Today you choose the agents by name
-and open the review directory yourself.
-
-## Evidence and limits
 
 The [core experiments](docs/scorecard.md) cover conflict handling and
 diagnosis. The [distributed experiments](docs/distributed-scorecard.md)
@@ -224,6 +215,17 @@ The checkout pins a tested version. With [mise](https://mise.jdx.dev/),
 run `mise install` and `mise run check`. Run `mise run ci` with a
 container engine for the Linux Dagger job. To check a temporary install
 and run the agent example against it, use `mise run preview-check`. Run `mise run desktop-check` for the native app.
+
+To run the three-agent example from source, build the CLI first. The
+[agents example](examples/agents.rs) creates two temporary repositories,
+makes the three agents’ edits and checks which files come back.
+
+```sh
+cargo build --locked --bin litze
+cargo run --locked --example agents
+```
+
+The full set of checks:
 
 ```sh
 cargo fmt --all -- --check
@@ -255,5 +257,11 @@ in `scratch/site`. The [generator](tools/site) runs separately from the
 Rust library.
 Maintainers can run `mise run site-deploy` with Node.js
 and an authenticated Wrangler session to update the live site.
+
+## Why “Litze”?
+
+In German, a *Litze* (LIT-suh) is a flexible wire made of fine strands.
+You can follow each strand through the braid. Litze keeps each agent’s
+draft identifiable even when you test several together.
 
 [MIT license](LICENSE)
