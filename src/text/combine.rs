@@ -227,9 +227,8 @@ fn reach(gap: &str, old: &str, new: &str, left: bool) -> Option<(usize, bool)> {
     // including the whole old or new text: a replacement can also read as
     // a deletion next to an insertion, and either can slide on its own.
     let mut budget = 16 * (gap.len() + old.len() + new.len());
-    let mut furthest = 0;
-    let mut sticky = old.is_empty();
-    for (part, inserting) in [(old, false), (new, true)] {
+    let (mut old_reach, mut new_reach) = (0, 0);
+    for (part, furthest) in [(old, &mut old_reach), (new, &mut new_reach)] {
         for (i, cluster) in part.grapheme_indices(true) {
             let unit = if left {
                 part.get(..i + cluster.len())?
@@ -244,28 +243,31 @@ fn reach(gap: &str, old: &str, new: &str, left: bool) -> Option<(usize, bool)> {
             } else {
                 matching(gap.bytes(), unit.bytes(), &mut budget)?
             };
-            if matched > furthest {
-                furthest = matched;
-                sticky = inserting;
-            } else if matched == furthest && matched != 0 {
-                sticky |= inserting;
-            }
-            if furthest == gap.len() {
+            *furthest = (*furthest).max(matched);
+            if *furthest == gap.len() {
                 break;
             }
         }
     }
-    if furthest == 0 || furthest == gap.len() {
-        return Some((furthest, sticky));
-    }
-    let edges = gap.grapheme_indices(true).map(|(i, _)| i);
-    let aligned = if left {
-        edges.map(|i| gap.len() - i).find(|&n| n <= furthest)
+    // Align first, then pick the sticky side: a longer raw match ending
+    // inside a grapheme must not hide the other side reaching the same
+    // whole-grapheme boundary.
+    let raw = old_reach.max(new_reach);
+    let aligned = if raw == 0 || raw == gap.len() {
+        raw
     } else {
-        edges.take_while(|&n| n <= furthest).last()
-    }
-    .unwrap_or(0);
-    Some((aligned, old.is_empty() || (sticky && aligned > 0)))
+        let edges = gap.grapheme_indices(true).map(|(i, _)| i);
+        if left {
+            edges.map(|i| gap.len() - i).find(|&n| n <= raw)
+        } else {
+            edges.take_while(|&n| n <= raw).last()
+        }
+        .unwrap_or(0)
+    };
+    Some((
+        aligned,
+        old.is_empty() || (new_reach >= aligned && aligned > 0),
+    ))
 }
 
 /// Cap comparisons across all possible folded parts, so periodic input
@@ -610,6 +612,22 @@ mod tests {
         }
         // Without a repeated run the edits stay apart.
         assert_eq!(merge("a-:b", &["A:b", "a-;b"]).as_deref(), Some("A;b"));
+    }
+
+    #[test]
+    fn sticky_side_is_chosen_after_grapheme_alignment() {
+        // A longer deletion ending inside a grapheme must not hide an
+        // insertion that reaches the same whole-grapheme boundary.
+        for (base, a, b) in [
+            ("-è-é", "A--é", "-è-E"),
+            ("-e\u{300}-e\u{301}", "A--e\u{301}", "-e\u{300}-E"),
+            ("-\r-\r\nx", "A--\r\nx", "-\r-\nx"),
+            ("a\u{301}-e\u{301}-", "a\u{301}--A", "E-e\u{301}-"),
+        ] {
+            assert_eq!(merge(base, &[a, b]), None, "{base:?} {a:?} {b:?}");
+        }
+        // The deletion reaching the whole gap must not stop the insertion pass.
+        assert_eq!(super::reach("a", "ax", "ya", false), Some((1, true)));
     }
 
     #[test]
