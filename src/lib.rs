@@ -10,7 +10,8 @@
 //!   temporary [`Candidate`]. It never picks a winner: when two changes
 //!   disagree about a file, it returns every [`Conflict`] in a deterministic
 //!   order instead. [`compose_with`] applies explicit, reusable
-//!   [`Resolution`]s.
+//!   [`Resolution`]s. [`compose_text`] additionally combines different text
+//!   edits of the same file where they do not overlap.
 //! - [`verify`] runs caller-defined [`Check`]s against any [`View`], so a
 //!   change can pass alone and the combined candidate can still be rejected.
 //!
@@ -1148,9 +1149,20 @@ impl CandidateId {
     }
 
     fn derive(base: TreeId, revisions: &[RevisionId], decisions: &[DecisionId]) -> Self {
+        Self::from_bytes(
+            Self::encode_inputs(context::CANDIDATE, base, revisions, decisions).digest(),
+        )
+    }
+
+    fn encode_inputs(
+        context: &'static str,
+        base: TreeId,
+        revisions: &[RevisionId],
+        decisions: &[DecisionId],
+    ) -> Encoder {
         let mut sorted = revisions.to_vec();
         sorted.sort_unstable();
-        let mut encoder = Encoder::new(context::CANDIDATE);
+        let mut encoder = Encoder::new(context);
         encoder
             .bytes(tag::TREE, base.as_bytes())
             .count(tag::COUNT, sorted.len());
@@ -1161,13 +1173,35 @@ impl CandidateId {
         for decision in decisions {
             encoder.bytes(tag::DECISION, decision.as_bytes());
         }
+        encoder
+    }
+
+    /// Identity of a candidate in which [`compose_text`] combined text.
+    /// `combined` lists each combined file as `(final path, file, merged
+    /// content)`, sorted by file identity.
+    fn derive_text(
+        base: TreeId,
+        revisions: &[RevisionId],
+        decisions: &[DecisionId],
+        combined: &[(&str, FileId, BlobId)],
+    ) -> Self {
+        let mut encoder = Self::encode_inputs(context::TEXT_CANDIDATE, base, revisions, decisions);
+        encoder.count(tag::COUNT, combined.len());
+        for (path, file, blob) in combined {
+            encoder
+                .bytes(tag::FILE, file.as_bytes())
+                .str(tag::PATH, path)
+                .bytes(tag::BLOB, blob.as_bytes());
+        }
         Self::from_bytes(encoder.digest())
     }
 }
 
 impl Candidate {
     /// This candidate's identity: base tree, selected revisions and applied
-    /// decisions. Independent of selection order.
+    /// decisions. Independent of selection order. When [`compose_text`]
+    /// combined text, it also binds each combined file's path, file and
+    /// content identity under a separate derivation context.
     #[must_use]
     pub const fn id(&self) -> CandidateId {
         self.id
@@ -1335,6 +1369,47 @@ pub fn compose_with(
     resolutions: &[Resolution],
 ) -> Result<Candidate, ComposeError> {
     merge::compose(base, changes, resolutions)
+}
+
+/// Like [`compose`], but combines different text edits of one file where
+/// [`text::combine`] can merge them.
+///
+/// Only an ordinary edit-edit conflict is combined: a file from the base that
+/// every participating change keeps, at its base path or at the one path a
+/// rename moved it to, with different new contents. A rename and the edits
+/// combine, so the merged file keeps its identity and lands at the renamed
+/// path. When [`text::combine`] declines (overlapping edits, binary or
+/// otherwise unmergeable content), the file reports the same
+/// [`ConflictKind::EditEdit`] conflict as [`compose`]. Deletes, additions,
+/// competing renames and path collisions are never combined; a combined
+/// file still takes part in collision detection at its final path.
+///
+/// The candidate keeps the selected revisions and records no decisions;
+/// combined content is not attributed to any revision. Each file's contents
+/// are combined in content-identity order, so the result does not depend on
+/// selection order or change names. When nothing needed combining, the
+/// candidate and its identity are exactly those of [`compose`]. Otherwise
+/// the identity uses its own derivation context and binds each combined
+/// file's final path, file identity and merged content identity, so it never
+/// equals a [`compose`] or [`compose_with`] identity.
+///
+/// # Scope
+///
+/// Persisted workflows replay candidates with [`compose_with`], which does
+/// not combine text. A store therefore refuses to publish or restore a
+/// combined candidate: replaying its revisions reports the edit-edit
+/// conflict instead of reproducing the identity. This function takes no
+/// decisions. A decision for a conflict reported here applies only through
+/// [`compose_with`], which does not combine text and may report the original
+/// edit-edit conflict instead. Only files that several changes wrote are
+/// compared, and normal [`compose`] calls skip this work entirely.
+///
+/// # Errors
+///
+/// Returns the errors of [`compose`] for conflicts that remain after
+/// combining text.
+pub fn compose_text(base: &Snapshot, changes: &[Change]) -> Result<Candidate, ComposeError> {
+    merge::compose_text(base, changes)
 }
 
 /// The function a [`Check`] runs.

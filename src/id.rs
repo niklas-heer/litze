@@ -153,6 +153,10 @@ identity!(
 identity!(
     /// Identity of a composed candidate: base tree, selected revisions and
     /// the conflict decisions that were applied. Independent of input order.
+    ///
+    /// A [`compose_text`](crate::compose_text) candidate that combined text
+    /// uses its own derivation context and also binds the path, file and
+    /// content identity of every combined file.
     CandidateId,
     "candidate id"
 );
@@ -188,6 +192,7 @@ pub(crate) mod context {
     pub const CHANGE: &str = "litze 2026-12-20 change v1";
     pub const REVISION: &str = "litze 2026-12-20 revision v1";
     pub const CANDIDATE: &str = "litze 2026-12-20 candidate v1";
+    pub const TEXT_CANDIDATE: &str = "litze 2026-12-21 text candidate v1";
     pub const CONFLICT: &str = "litze 2026-12-20 conflict v1";
     pub const DECISION: &str = "litze 2026-12-20 decision v1";
     pub const EVIDENCE: &str = "litze 2026-12-20 evidence v1";

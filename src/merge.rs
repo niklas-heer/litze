@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::id::{Encoder, context, tag};
+use crate::text;
 use crate::{
     Blob, BlobId, Candidate, CandidateId, Change, ComposeError, Conflict, ConflictId, ConflictKind,
     DecisionId, Edit, FileId, FileOp, Resolution, RevisionId, Snapshot, StaleReason,
@@ -47,6 +48,21 @@ pub(crate) fn compose(
     changes: &[Change],
     resolutions: &[Resolution],
 ) -> Result<Candidate, ComposeError> {
+    compose_in(base, changes, resolutions, false)
+}
+
+/// Like [`compose`] without decisions, but combines the contents of an
+/// ordinary edit-edit conflict with [`text::combine`] when it can.
+pub(crate) fn compose_text(base: &Snapshot, changes: &[Change]) -> Result<Candidate, ComposeError> {
+    compose_in(base, changes, &[], true)
+}
+
+fn compose_in(
+    base: &Snapshot,
+    changes: &[Change],
+    resolutions: &[Resolution],
+    text: bool,
+) -> Result<Candidate, ComposeError> {
     if changes.is_empty() {
         return Err(ComposeError::Empty);
     }
@@ -80,6 +96,12 @@ pub(crate) fn compose(
     }
     sides.sort_unstable_by_key(|(index, (_, op))| (op.file, *index));
     let sides: Vec<Side<'_>> = sides.into_iter().map(|(_, side)| side).collect();
+    // Only text composition pays for this pass, and only on contested files.
+    let combined = if text {
+        combine_edits(base, &sides)
+    } else {
+        Combined::new()
+    };
 
     let mut conflicts = Vec::new();
     let mut contested = BTreeSet::new();
@@ -96,7 +118,9 @@ pub(crate) fn compose(
                     path,
                     content: first.content.as_ref(),
                 })
-        } else if let Some(placement) = merge_group(base, group, &mut decisions, &mut conflicts)? {
+        } else if let Some(placement) =
+            merge_group(base, group, &combined, &mut decisions, &mut conflicts)?
+        {
             placement
         } else {
             contested.insert(first.file);
@@ -124,8 +148,19 @@ pub(crate) fn compose(
     let applied = decisions.finish()?;
 
     let (edits, placed) = place(base, &outcomes);
+    let id = if combined.is_empty() {
+        CandidateId::derive(base.tree, &revisions, &applied)
+    } else {
+        // Placed files are sorted by file identity, like `combined`.
+        let merged: Vec<(&str, FileId, BlobId)> = placed
+            .iter()
+            .filter(|(_, stored)| combined.contains_key(&stored.file))
+            .map(|(path, stored)| (path.as_ref(), stored.file, stored.blob_id))
+            .collect();
+        CandidateId::derive_text(base.tree, &revisions, &applied, &merged)
+    };
     Ok(Candidate {
-        id: CandidateId::derive(base.tree, &revisions, &applied),
+        id,
         base: base.clone(),
         changes: names,
         revisions,
@@ -140,6 +175,7 @@ pub(crate) fn compose(
 fn merge_group<'a>(
     base: &Snapshot,
     sides: &'a [Side<'a>],
+    combined: &'a Combined,
     decisions: &mut Decisions<'_>,
     conflicts: &mut Vec<Conflict>,
 ) -> Result<Option<Placement<'a>>, ComposeError> {
@@ -153,6 +189,14 @@ fn merge_group<'a>(
     let Some(kind) = merge.kind(first.from.is_some()) else {
         return Ok(Some(merge.merged()));
     };
+    if kind == ConflictKind::EditEdit {
+        if let Some(content) = combined.get(&first.file) {
+            return Ok(Some(Placement::At {
+                path: merge.merged_path(),
+                content: Some(content),
+            }));
+        }
+    }
     let base_blob = first
         .from
         .as_ref()
@@ -169,12 +213,51 @@ fn merge_group<'a>(
     Ok(None)
 }
 
+/// Text-combined contents of ordinary edit-edit conflicts, by file identity.
+type Combined = BTreeMap<FileId, (Blob, BlobId)>;
+
+/// Combines every ordinary edit-edit conflict that [`text::combine`] can
+/// merge: a base file that every side keeps at one path, written with
+/// different contents. Deletes, additions and disputed paths are left alone.
+fn combine_edits(base: &Snapshot, sides: &[Side<'_>]) -> Combined {
+    let mut combined = Combined::new();
+    for group in sides.chunk_by(|(_, a), (_, b)| a.file == b.file) {
+        let Some(((_, first), [_, ..])) = group.split_first() else {
+            continue;
+        };
+        let Some(home) = first.from.as_ref() else {
+            continue;
+        };
+        let Some(stored) = base.stored(home) else {
+            continue;
+        };
+        let merge = Merge::of(home, group);
+        if merge.kind(true) != Some(ConflictKind::EditEdit) {
+            continue;
+        }
+        // Content order, not change-name order: equal contents combine the
+        // same way whichever change wrote them.
+        let mut contents: Vec<_> = group
+            .iter()
+            .filter_map(|(_, op)| op.content.as_ref())
+            .collect();
+        contents.sort_unstable_by_key(|(_, blob_id)| *blob_id);
+        contents.dedup_by_key(|(_, blob_id)| *blob_id);
+        let versions: Vec<&[u8]> = contents.iter().map(|(blob, _)| blob.as_ref()).collect();
+        if let Some(bytes) = text::combine(&stored.blob, &versions) {
+            let blob_id = BlobId::of(&bytes);
+            combined.insert(first.file, (Blob::from(bytes), blob_id));
+        }
+    }
+    combined
+}
+
 /// How the sides of one file agree and disagree.
 struct Merge<'a> {
     home: &'a Arc<str>,
-    /// Distinct targets other than the base path.
+    /// At most two distinct targets other than the base path.
     paths: Vec<&'a Arc<str>>,
-    /// Distinct new contents.
+    /// At most two distinct contents suffice to classify the conflict.
     contents: Vec<&'a (Blob, BlobId)>,
     deleting: bool,
     keeping: bool,
@@ -195,14 +278,12 @@ impl<'a> Merge<'a> {
                 continue;
             };
             merge.keeping = true;
-            if to != home && !merge.paths.contains(&to) {
+            if merge.paths.len() < 2 && to != home && !merge.paths.contains(&to) {
                 merge.paths.push(to);
             }
-            if let Some(content) = op
-                .content
-                .as_ref()
-                .filter(|content| !merge.contents.iter().any(|seen| seen.1 == content.1))
-            {
+            if let Some(content) = op.content.as_ref().filter(|content| {
+                merge.contents.len() < 2 && !merge.contents.iter().any(|seen| seen.1 == content.1)
+            }) {
                 merge.contents.push(content);
             }
         }

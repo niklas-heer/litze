@@ -57,6 +57,9 @@ use std::ops::Range;
 use similar::algorithms::{DiffHook, myers};
 use unicode_segmentation::UnicodeSegmentation;
 
+mod combine;
+pub use combine::combine;
+
 #[cfg(test)]
 mod tests;
 
