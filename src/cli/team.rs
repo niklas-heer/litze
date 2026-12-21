@@ -36,6 +36,8 @@
 mod apply;
 mod files;
 mod identity;
+mod report;
+mod status;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -79,10 +81,10 @@ const MAX_NAME: usize = 64;
 const USAGE: &str = "\
 usage:
   litze start SESSION AGENT...
-  litze status SESSION
+  litze status [--json] SESSION
   litze try SESSION REVIEW AGENT... [--from REPO SOURCE DEST]...
   litze diff SESSION REVIEW
-  litze apply SESSION REVIEW";
+  litze apply SESSION REVIEW [--identity ID]";
 
 /// Runs a team command. `args` is the command line without the program name.
 ///
@@ -92,12 +94,24 @@ usage:
 /// conflict, damaged metadata or failed file operation.
 pub fn run(args: &[String]) -> io::Result<()> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    // Serialize writers with readers to keep a scan from seeing half a review.
+    let _guard = match words.as_slice() {
+        ["status", "--json", path] | ["status" | "diff", path, ..] => {
+            Some(lock(Path::new(path), false)?)
+        }
+        ["apply" | "try", path, ..] => Some(lock(Path::new(path), true)?),
+        _ => None,
+    };
     match words.as_slice() {
         ["start", session, agents @ ..] if !agents.is_empty() => start(Path::new(session), agents),
-        ["status", session] => status(Path::new(session)),
+        ["status", session] => status::run(Path::new(session), false),
+        ["status", "--json", session] => status::run(Path::new(session), true),
         ["try", session, review, rest @ ..] => try_review(Path::new(session), review, rest),
         ["diff", session, review] => diff(Path::new(session), review),
-        ["apply", session, review] => apply_review(Path::new(session), review),
+        ["apply", session, review] => apply_review(Path::new(session), review, None),
+        ["apply", session, review, "--identity", id] => {
+            apply_review(Path::new(session), review, Some(id))
+        }
         _ => Err(invalid(format!(
             "unknown or incomplete team command: {}\n{USAGE}",
             words.join(" ")
@@ -107,6 +121,48 @@ pub fn run(args: &[String]) -> io::Result<()> {
 
 // ---------------------------------------------------------------------------
 // Commands
+
+#[cfg(unix)]
+fn lock(dir: &Path, exclusive: bool) -> io::Result<nix::fcntl::Flock<fs::File>> {
+    use nix::fcntl::{Flock, FlockArg, OFlag};
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let handle = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(OFlag::O_DIRECTORY.bits())
+        .open(dir)
+        .map_err(|err| annotate(&err, &dir.display().to_string()))?;
+    let mode = if exclusive {
+        FlockArg::LockExclusiveNonblock
+    } else {
+        FlockArg::LockSharedNonblock
+    };
+    Flock::lock(handle, mode).map_err(|(_, errno)| {
+        let error = io::Error::from(errno);
+        annotate(
+            &error,
+            &format!(
+                "cannot lock {}, retry when other Litze commands finish",
+                dir.display()
+            ),
+        )
+    })
+}
+
+#[cfg(not(unix))]
+fn lock(_dir: &Path, _exclusive: bool) -> io::Result<fs::File> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "agent sessions currently require Linux or macOS",
+    ))
+}
+
+fn pending(session: &Session) -> io::Result<bool> {
+    match fs::symlink_metadata(session.meta().join("pending-apply.json")) {
+        Ok(_) => Ok(true),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(err),
+    }
+}
 
 fn start(session: &Path, agents: &[&str]) -> io::Result<()> {
     let root = session_root(session)?;
@@ -147,7 +203,9 @@ fn start(session: &Path, agents: &[&str]) -> io::Result<()> {
         }
         Err(err) => return Err(annotate(&err, &root.display().to_string())),
     }
-    if let Err(err) = populate(&root, repo_text, &commit, &tree, agents) {
+    if let Err(err) =
+        lock(&root, true).and_then(|_guard| populate(&root, repo_text, &commit, &tree, agents))
+    {
         // The directory was created above, so everything in it is ours.
         fs::remove_dir_all(&root).ok();
         return Err(err);
@@ -208,129 +266,6 @@ fn populate(
         files::materialize(&root.join(agent), tree)?;
     }
     Ok(())
-}
-
-fn status(session: &Path) -> io::Result<()> {
-    let session = Session::open(session)?;
-    let (base, snapshot) = session.base()?;
-    println!(
-        "session {} from {} at commit {}, identity {}",
-        session.root.display(),
-        session.record.repo,
-        session.record.commit,
-        session.record.identity.short()
-    );
-    let mut touched: BTreeMap<String, Vec<&str>> = BTreeMap::new();
-    let mut live = BTreeMap::new();
-    let mut unreadable = Vec::new();
-    for agent in &session.record.agents {
-        let dir = session.root.join(agent);
-        let captured = files::scan(&dir, &base)
-            .and_then(|current| agent_edits(&base, &current))
-            .and_then(|edits| Ok((change_of(&snapshot, agent, &edits)?.revision_id(), edits)));
-        match captured {
-            Ok((revision, edits)) => {
-                println!(
-                    "agent {agent}: {} changed path(s), revision {revision}",
-                    edits.len()
-                );
-                for (path, edit) in &edits {
-                    println!("  {} {path}", kind(&base, path, edit.as_ref()));
-                    touched.entry(path.clone()).or_default().push(agent);
-                }
-                // Keep only the compact work identity, not the edited bytes.
-                let work = identity::work(agent, &revision, &identity::records(&edits));
-                live.insert(agent.as_str(), work);
-            }
-            Err(err) => {
-                println!("agent {agent}: cannot read {}: {err}", dir.display());
-                unreadable.push(agent.as_str());
-            }
-        }
-    }
-    let overlaps: Vec<_> = touched
-        .iter()
-        .filter(|(_, agents)| agents.len() > 1)
-        .collect();
-    if overlaps.is_empty() {
-        println!("overlapping paths: none");
-    } else {
-        println!("overlapping paths (try reports a conflict where the edits differ):");
-        for (path, agents) in overlaps {
-            println!("  {path}: {}", agents.join(", "));
-        }
-    }
-    let damaged = print_reviews(&session, &base, &snapshot, &live)?;
-    if !unreadable.is_empty() {
-        return Err(invalid(format!(
-            "cannot read the workspace of {}; fix the problem shown above and run status again",
-            unreadable.join(", ")
-        )));
-    }
-    if !damaged.is_empty() {
-        return Err(corrupt(
-            &session.meta().join(REVIEWS),
-            format!("review(s) {} are invalid", damaged.join(", ")),
-        ));
-    }
-    Ok(())
-}
-
-/// Lists every review, verified like `diff` would, and returns the names of
-/// invalid ones. An agent whose live work, including file modes, differs from
-/// the recorded work is marked `(changed since)`.
-fn print_reviews(
-    session: &Session,
-    base: &Tree,
-    snapshot: &Snapshot,
-    live: &BTreeMap<&str, Digest>,
-) -> io::Result<Vec<String>> {
-    let dir = session.meta().join(REVIEWS);
-    let mut names = Vec::new();
-    for entry in fs::read_dir(&dir).map_err(|err| annotate(&err, &dir.display().to_string()))? {
-        names.push(entry?.file_name().to_string_lossy().into_owned());
-    }
-    names.sort();
-    let mut damaged = Vec::new();
-    if names.is_empty() {
-        println!("reviews: none");
-        return Ok(damaged);
-    }
-    println!("reviews:");
-    for name in names {
-        match load_review(session, base, snapshot, &name) {
-            Ok(Frozen { record, .. }) => {
-                let agents: Vec<String> = record
-                    .agents
-                    .iter()
-                    .map(|agent| {
-                        let recorded = identity::work(&agent.name, &agent.revision, &agent.edits);
-                        let moved = live
-                            .get(agent.name.as_str())
-                            .is_some_and(|work| *work != recorded);
-                        let note = if moved { " (changed since)" } else { "" };
-                        format!("{}@{}{note}", agent.name, agent.revision.short())
-                    })
-                    .collect();
-                let borrowed = match record.borrowed.len() {
-                    0 => String::new(),
-                    count => format!(", {count} --from file(s)"),
-                };
-                println!(
-                    "  {name}: identity {}, candidate {}, {} changed path(s), agents {}{borrowed}",
-                    record.identity.short(),
-                    record.candidate,
-                    record.result.len(),
-                    agents.join(" ")
-                );
-            }
-            Err(err) => {
-                println!("  {name}: INVALID: {err}");
-                damaged.push(name);
-            }
-        }
-    }
-    Ok(damaged)
 }
 
 fn try_review(session: &Path, review: &str, rest: &[&str]) -> io::Result<()> {
@@ -536,8 +471,9 @@ fn diff(session: &Path, review: &str) -> io::Result<()> {
     out.flush()
 }
 
-fn apply_review(session: &Path, review: &str) -> io::Result<()> {
+fn apply_review(session: &Path, review: &str, expected: Option<&str>) -> io::Result<()> {
     let repo = std::env::current_dir()?;
+    let _checkout = lock(&repo, true)?;
     let commit = files::head(&repo)?;
     let session = Session::open(session)?;
     if repo.canonicalize()? != Path::new(&session.record.repo) {
@@ -554,6 +490,11 @@ fn apply_review(session: &Path, review: &str) -> io::Result<()> {
     }
     let (base, snapshot) = session.base()?;
     let frozen = load_review(&session, &base, &snapshot, review)?;
+    if expected.is_some_and(|id| id != frozen.record.identity.to_string()) {
+        return Err(invalid(
+            "review identity changed; inspect the saved review and confirm again",
+        ));
+    }
     check_review_copy(&session, review, &base, &frozen)?;
     if frozen.result.is_empty() {
         println!("review {review} changes nothing; nothing to apply");
@@ -1010,6 +951,13 @@ impl Session {
         }
         if identity::session(&record) != record.identity {
             return Err(corrupt(&file, "its identity does not match its contents"));
+        }
+        if std::env::var_os("LITZE_SESSION_ID")
+            .is_some_and(|id| id != std::ffi::OsStr::new(&record.identity.to_string()))
+        {
+            return Err(invalid(
+                "the session was replaced; reopen it before continuing",
+            ));
         }
         check_commit(&record.commit).map_err(|err| corrupt(&file, err))?;
         if record.agents.is_empty() {

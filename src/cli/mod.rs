@@ -33,11 +33,12 @@ Usage: litze <command>
 
 Agent workspaces (run start and apply from the Git project root):
   start SESSION AGENT...           Give each agent a directory based on HEAD
-  status SESSION                   See each agent's edits and saved reviews
+  status [--json] SESSION          See each agent's edits and saved reviews
   try SESSION REVIEW AGENT...      Freeze selected edits in SESSION/reviews/REVIEW
       [--from REPO SOURCE DEST]    Include a file from another local Git commit
   diff SESSION REVIEW              Print the frozen changes as a patch
   apply SESSION REVIEW             Bring reviewed changes back without staging
+      [--identity ID]              Require this exact saved review
 
 Examples and JSON commands:
   demo [--json]                    Show two agents whose changes pass alone and fail together

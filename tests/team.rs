@@ -785,3 +785,98 @@ fn edits_to_the_recorded_source_of_a_borrowed_file_are_refused() -> TestResult {
     assert!(!f.repo.join("copy").exists());
     Ok(())
 }
+
+#[test]
+fn status_shows_frozen_and_newer_drafts_and_guards_apply() -> TestResult {
+    use serde_json::{Value, json};
+    let f = Fixture::new()?;
+    f.start(&["api", "ui"])?;
+    write(&f.agent("api"), "a.txt", "first")?;
+    f.try_review("first", &["api"])?;
+    write(&f.agent("api"), "a.txt", "newer")?;
+    write(&f.agent("ui"), "a.txt", "panel")?;
+    let status: Value = serde_json::from_str(&f.ok(&f.repo, &["status", "--json", f.sess()])?)?;
+    assert_eq!(status.get("version"), Some(&json!(1)));
+    assert_eq!(status.get("pending"), Some(&json!(false)));
+    assert_eq!(status.get("head"), status.get("commit"));
+    assert_eq!(
+        status.get("overlaps"),
+        Some(&json!([{"path":"a.txt","agents":["api","ui"]}]))
+    );
+    let saved = status.pointer("/reviews/0").ok_or("missing review")?;
+    assert_eq!(saved.get("changed_since"), Some(&json!(["api"])));
+    assert_ne!(
+        saved.pointer("/revisions/api").ok_or("missing revision")?,
+        status
+            .pointer("/agents/0/revision")
+            .ok_or("missing agent")?
+    );
+    assert_eq!(
+        saved.get("changes"),
+        Some(&json!([{"path":"a.txt","kind":"modified"}]))
+    );
+    let expected = saved
+        .get("identity")
+        .and_then(Value::as_str)
+        .ok_or("missing review identity")?;
+    assert_eq!(expected.len(), 64);
+    f.fails(
+        &f.repo,
+        &["apply", f.sess(), "first", "--identity", &"0".repeat(64)],
+    )?;
+    assert_eq!(read(&f.repo, "a.txt")?, "one\ntwo\nthree\n");
+    f.ok(
+        &f.repo,
+        &["apply", f.sess(), "first", "--identity", expected],
+    )?;
+    assert_eq!(read(&f.repo, "a.txt")?, "first");
+    Ok(())
+}
+
+#[test]
+fn partial_status_is_readable_but_fails_and_stale_clients_cannot_freeze() -> TestResult {
+    let f = Fixture::new()?;
+    f.start(&["api", "ui"])?;
+    let result = Command::new(env!("CARGO_BIN_EXE_litze"))
+        .current_dir(&f.repo)
+        .env("LITZE_SESSION_ID", "old")
+        .args(["try", f.sess(), "first", "api"])
+        .output()?;
+    assert!(!result.status.success());
+    assert!(!f.session.join("reviews/first").exists());
+    fs::remove_dir_all(f.agent("ui"))?;
+    let out = f.litze(&f.repo, &["status", "--json", f.sess()])?;
+    assert_eq!(out.status.code(), Some(1));
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+    assert!(
+        report
+            .pointer("/agents/0/revision")
+            .is_some_and(serde_json::Value::is_string)
+    );
+    assert!(
+        report
+            .pointer("/agents/1/error")
+            .is_some_and(serde_json::Value::is_string)
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn busy_session_or_checkout_stops_writes_before_they_begin() -> TestResult {
+    use nix::fcntl::{Flock, FlockArg};
+    let f = Fixture::new()?;
+    f.start(&["api"])?;
+    write(&f.agent("api"), "a.txt", "edit")?;
+    let guard = Flock::lock(fs::File::open(&f.session)?, FlockArg::LockSharedNonblock)
+        .map_err(|(_, err)| err)?;
+    f.ok(&f.repo, &["status", f.sess()])?;
+    f.fails(&f.repo, &["try", f.sess(), "first", "api"])?;
+    drop(guard);
+    f.try_review("first", &["api"])?;
+    let _guard = Flock::lock(fs::File::open(&f.repo)?, FlockArg::LockExclusiveNonblock)
+        .map_err(|(_, err)| err)?;
+    f.fails(&f.repo, &["apply", f.sess(), "first"])?;
+    assert_eq!(read(&f.repo, "a.txt")?, "one\ntwo\nthree\n");
+    Ok(())
+}
