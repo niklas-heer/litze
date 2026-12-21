@@ -223,8 +223,9 @@ fn reach(gap: &str, old: &str, new: &str, left: bool) -> Option<(usize, bool)> {
     // Diff can fold a replacement and a neighbouring insertion or
     // deletion together. In a--b -> AA-b, the diff replaces a- with AA.
     // The removed dash can still be either dash. Test every nonempty
-    // suffix (prefix on the left) that could be the inserted/deleted part.
-    // Whole replacements have distinct first and last graphemes.
+    // suffix (prefix on the left) that could be the inserted/deleted part,
+    // including the whole old or new text: a replacement can also read as
+    // a deletion next to an insertion, and either can slide on its own.
     let mut budget = 16 * (gap.len() + old.len() + new.len());
     let mut furthest = 0;
     let mut sticky = old.is_empty();
@@ -235,21 +236,14 @@ fn reach(gap: &str, old: &str, new: &str, left: bool) -> Option<(usize, bool)> {
             } else {
                 part.get(i..)?
             };
-            let whole = unit.len() == part.len();
-            if whole && !old.is_empty() && !new.is_empty() {
-                continue;
-            }
             // Moving this part through the gap rotates it one byte at a
-            // time. Only count complete graphemes. For a folded part,
-            // require evidence of the repeated unit at the edit boundary.
+            // time. Any matched prefix counts, even a partial rotation of a
+            // multi-grapheme part; the reach is cut to whole graphemes below.
             let matched = if left {
                 matching(gap.bytes().rev(), unit.bytes().rev(), &mut budget)?
             } else {
                 matching(gap.bytes(), unit.bytes(), &mut budget)?
             };
-            if !whole && matched < unit.len().min(gap.len()) {
-                continue;
-            }
             if matched > furthest {
                 furthest = matched;
                 sticky = inserting;
@@ -616,6 +610,24 @@ mod tests {
         }
         // Without a repeated run the edits stay apart.
         assert_eq!(merge("a-:b", &["A:b", "a-;b"]).as_deref(), Some("A;b"));
+    }
+
+    #[test]
+    fn whole_replacements_and_partial_rotations_can_slide() {
+        // A whole replaced side can also read as a deletion beside an
+        // insertion, and part of a multi-grapheme rotation can still reach
+        // another version's edit.
+        for (base, a, b) in [
+            ("a---c", "a--bc", "a+--c"),
+            ("ab--c", "a---c", "ab-+c"),
+            ("a:-:b", "A:b", "a:-;b"),
+            ("x, y", "X, z, y", "x; y"),
+            ("call(foo, bar)", "call(baz, mid, bar)", "call(foo)"),
+            ("a\n\n\nc", "a\n\nbc", "a+\n\nc"),
+            ("ab\n\nc", "a\n\n\nc", "ab\n+c"),
+        ] {
+            assert_eq!(merge(base, &[a, b]), None, "{base:?} {a:?} {b:?}");
+        }
     }
 
     #[test]
