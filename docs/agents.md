@@ -67,7 +67,9 @@ link points to and restore the link. To add or change a link, commit it
 in your checkout and run [advance](#keep-working-after-a-commit).
 
 Litze refuses to start if a tracked link points outside the project.
-An agent could follow that link and edit your original files.
+An agent could follow that link and edit your original files. Targets
+like `../shared/skills` work if they stay inside. Litze also refuses `..`
+later in a target, as in `docs/../shared`.
 
 ## See what’s in progress
 

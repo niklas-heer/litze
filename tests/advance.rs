@@ -914,9 +914,32 @@ fn advance_takes_symlinks_from_head_and_refuses_edits_in_their_place() -> TestRe
         &error,
         &[
             "agent api: notes/plan.md would replace or sit below the tracked symlink notes",
-            "agent ui: extra would replace or sit below the tracked symlink extra",
+            "agent ui: extra: the agent changed or deleted it, HEAD made it a symlink",
         ],
     );
     assert!(!last.exists());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_at_head_does_not_count_as_a_deletion() -> TestResult {
+    let f = Fixture::new()?;
+    let old = f.start("old", &["api"])?;
+    fs::remove_file(old.join("api/c.txt"))?;
+    f.ok(&["try", path_str(&old)?, "gone", "api"])?;
+    fs::remove_file(f.repo.join("c.txt"))?;
+    std::os::unix::fs::symlink("a.txt", f.repo.join("c.txt"))?;
+    f.commit("link instead")?;
+
+    let next = f.session("next");
+    assert_contains(
+        &f.refused(&old, &next, None)?,
+        &["agent api: c.txt", "HEAD made it a symlink"],
+    );
+    assert_contains(
+        &f.refused(&old, &next, Some("gone"))?,
+        &["--after gone", "does not hold the frozen result at c.txt"],
+    );
     Ok(())
 }

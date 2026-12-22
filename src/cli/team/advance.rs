@@ -72,7 +72,9 @@ pub(super) fn run(session: &Path, next: &Path, after: &[&str]) -> io::Result<()>
     let mut ancestors: BTreeMap<String, Edits> = BTreeMap::new();
     for review in after {
         let frozen = load_review(&old, &base, &snapshot, review)?;
-        for (agent, edits) in frozen_ancestors(&old, &frozen, review, &commit, &head, &base)? {
+        for (agent, edits) in
+            frozen_ancestors(&old, &frozen, review, &commit, &head, &links, &base)?
+        {
             let known = ancestors.entry(agent).or_default();
             for (path, edit) in edits {
                 // HEAD holds every included result, so overlapping reviews
@@ -159,17 +161,20 @@ fn frozen_ancestors(
     review: &str,
     commit: &str,
     head: &Tree,
+    links: &Links,
     base: &Tree,
 ) -> io::Result<BTreeMap<String, Edits>> {
     let differ: Vec<&str> = frozen
         .result
         .iter()
-        .filter(|(path, edit)| head.get(*path) != edit.as_ref())
+        .filter(|(path, edit)| head.get(*path) != edit.as_ref() || links.contains_key(*path))
         .map(|(path, _)| path.as_str())
         .collect();
     if !differ.is_empty()
         && (differ.len() == frozen.result.len()
-            || differ.iter().any(|path| head.get(*path) != base.get(*path)))
+            || differ
+                .iter()
+                .any(|path| head.get(*path) != base.get(*path) || links.contains_key(*path)))
     {
         return Err(invalid(format!(
             "--after {review}: HEAD {commit} does not hold the frozen result at {}. Use --after when at least one path matches the review and the rest still match the old base",
@@ -273,6 +278,15 @@ fn rebase(
         let ancestor = frozen.get(path).map_or(base.get(path), Option::as_ref);
         let ours = live.get(path).map_or(base.get(path), Option::as_ref);
         let theirs = head.get(path);
+        // A symlink isn't a file, but it isn't a deletion either.
+        if links.contains_key(path) {
+            if ours != ancestor {
+                problems.push(format!(
+                    "{path}: the agent changed or deleted it, HEAD made it a symlink"
+                ));
+            }
+            continue;
+        }
         match merge(ancestor, ours, theirs) {
             Ok(Merged::Side(state)) => {
                 merged.insert(path.clone(), state);

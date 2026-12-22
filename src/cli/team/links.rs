@@ -6,9 +6,11 @@
 //! revision, a merge or an apply, so those only handle regular files. An edit
 //! made through a link lands in the file it points to.
 //!
-//! A link must resolve inside the project, even through other links.
-//! Otherwise an agent could write through it into another copy or the
-//! original checkout.
+//! A link must stay inside the project. Otherwise an agent could write
+//! through it into another copy or the original checkout. A target may use
+//! `..` only before its first name. Each link then climbs from its own real
+//! directory and names lead down, so chains of links cannot escape either.
+//! The rule holds however a file system compares names.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -20,15 +22,12 @@ use super::{annotate, invalid};
 /// Each tracked link's target, by relative `/`-separated path.
 pub(super) type Links = BTreeMap<String, String>;
 
-/// As many links as Linux follows before it reports a loop.
-const MAX_HOPS: usize = 40;
-
-/// Checks that every link resolves to a path inside the project. The path
-/// may be missing, for example because a build creates it.
+/// Checks that every link stays inside the project. Its target may be
+/// missing, for example because a build creates it.
 pub(super) fn check(links: &Links) -> io::Result<()> {
     for (path, target) in links {
         super::files::validate(path)?;
-        if let Err(reason) = resolve(path, links) {
+        if let Err(reason) = confined(path, target) {
             return Err(invalid(format!(
                 "{path} is a symlink to {target:?}, which {reason}; only links that stay inside the project are supported"
             )));
@@ -37,38 +36,25 @@ pub(super) fn check(links: &Links) -> io::Result<()> {
     Ok(())
 }
 
-/// Follows a link the way the system would, without touching the disk.
-fn resolve(path: &str, links: &Links) -> Result<(), &'static str> {
-    let mut at: Vec<&str> = path.split('/').collect();
-    let mut todo: Vec<&str> = Vec::new();
-    let mut hops = 0_usize;
-    loop {
-        // `at` names a link here: continue from its directory.
-        if let Some(target) = links.get(&at.join("/")) {
-            if target.is_empty() || target.chars().any(|c| c.is_control() || c == '\\') {
-                return Err("is empty or contains a control character or backslash");
-            }
-            if target.starts_with('/') {
-                return Err("is an absolute path");
-            }
-            hops += 1;
-            if hops > MAX_HOPS {
-                return Err("loops or passes through too many links");
-            }
-            at.pop();
-            todo.extend(target.rsplit('/'));
-        }
-        match todo.pop() {
-            None => return Ok(()),
-            Some("" | ".") => {}
-            Some("..") => {
-                if at.pop().is_none() {
-                    return Err("leaves the project");
-                }
-            }
-            Some(name) => at.push(name),
+fn confined(path: &str, target: &str) -> Result<(), &'static str> {
+    if target.is_empty() || target.chars().any(|c| c.is_control() || c == '\\') {
+        return Err("is empty or contains a control character or backslash");
+    }
+    if target.starts_with('/') {
+        return Err("is an absolute path");
+    }
+    let mut depth = path.matches('/').count();
+    let mut named = false;
+    for part in target.split('/') {
+        match part {
+            "" | "." => {}
+            // The name before it could be another link.
+            ".." if named => return Err("uses .. after a name"),
+            ".." => depth = depth.checked_sub(1).ok_or("leaves the project")?,
+            _ => named = true,
         }
     }
+    Ok(())
 }
 
 /// Creates every link below `root`, whose regular files are in place.
@@ -83,7 +69,15 @@ pub(super) fn create(root: &Path, links: &Links) -> io::Result<()> {
         symlink(target, &link)
             .map_err(|err| annotate(&err, &format!("cannot create the symlink {path}")))?;
     }
-    Ok(())
+    // Where names differ only in case, one link can redirect another's parent.
+    let misplaced = changed(root, links)?;
+    if misplaced.is_empty() {
+        return Ok(());
+    }
+    Err(invalid(format!(
+        "this file system can't hold the tracked symlinks {} next to similar names",
+        misplaced.join(", ")
+    )))
 }
 
 /// The links below `root` that are missing, replaced or point elsewhere.
@@ -167,28 +161,29 @@ mod tests {
             &[("dist", "./build//out/")],
             &[("a/up", "..")],
             &[("a", "b"), ("b", "c/d")],
-            // `dir` moves the walk deeper before the `..` components.
-            &[("dir", "x/y/z"), ("link", "dir/../../file")],
+            // A loop is broken but harmless, as in Git.
+            &[("a", "a")],
         ] {
             assert!(check(&links(entries)).is_ok(), "{entries:?}");
         }
     }
 
     #[test]
-    fn links_that_escape_loop_or_are_unsafe_are_refused() {
+    fn links_that_could_escape_or_are_unsafe_are_refused() {
         for (entries, reason) in [
             (&[("a", "/etc/hosts")][..], "absolute"),
             (&[("a", "../b")], "leaves"),
             (&[("d/a", "../../b")], "leaves"),
-            (&[("d/a", "../x/../../b")], "leaves"),
-            (&[("a", "a")], "loops"),
-            (&[("a", "b"), ("b", "a")], "loops"),
             (&[("a", "")], "empty"),
             (&[("a", "b\nc")], "control"),
-            // Looks safe as text, but `deep/top` already points at the root.
+            // `top` could be a link, here under another spelling.
             (
-                &[("deep/er/top", "../.."), ("deep/er/x", "top/../y")],
-                "leaves",
+                &[("d1/d2/TOP", "../.."), ("d1/d2/x", "top/../../y")],
+                "after a name",
+            ),
+            (
+                &[("a/\u{e9}", ".."), ("a/x", "e\u{301}/../y")],
+                "after a name",
             ),
         ] {
             let error = check(&links(entries)).map_err(|err| err.to_string());

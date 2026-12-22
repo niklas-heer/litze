@@ -23,7 +23,8 @@ the project.
 - An edit made through a link appears under the file it points to.
 - Litze stops if an agent changes, replaces or adds a link. Commit link
   changes in Git, then advance the session.
-- Links must resolve inside the project, even through other links.
-  Otherwise an agent could edit the original checkout.
+- A link must stay inside the project. Otherwise an agent could edit the
+  original checkout. Its target may use `..` only at the start, so another
+  link can't redirect it, even where names ignore case.
 - Sessions with links use format 3. Older builds refuse them. Sessions
   without links keep their format and identity.
