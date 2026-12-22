@@ -5,6 +5,7 @@ use std::ops::Range;
 use std::path::Path;
 
 use litze::TextDiff;
+use litze::text::Edit;
 use serde::Serialize;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -51,7 +52,10 @@ pub(super) fn run(path: &Path, args: &[&str]) -> io::Result<()> {
         if !session.record.agents.iter().any(|known| known == name) {
             return Err(invalid(format!("agent {name} is not part of this session")));
         }
-        let edits = agent_edits(&base, &files::scan(&session.root.join(name), &base)?)?;
+        let edits = agent_edits(
+            &base,
+            &files::scan(&session.root.join(name), &base, &session.record.links)?,
+        )?;
         let revision = change_of(&snapshot, name, &edits)?.revision_id();
         let work = identity::work(name, &revision, &identity::records(&edits));
         (
@@ -153,7 +157,51 @@ struct FileEdits<'a> {
     edits: Vec<Replacement<'a>>,
 }
 
-fn inspect<'a>(base: &'a Tree, path: &'a str, edit: Option<&'a File>) -> io::Result<FileEdits<'a>> {
+/// Joins edits around text that only matches by chance, so a rewritten line
+/// reads as one replacement. The unchanged stretch must be no longer than
+/// the edits on both sides and stay on one line. The exact edits still go
+/// to `--json` and to merges.
+fn readable(diff: &TextDiff<'_>) -> io::Result<Vec<Edit>> {
+    let count = |text: &str, range: Range<usize>| {
+        text.get(range)
+            .map(|part| part.graphemes(true).count())
+            .ok_or_else(|| invalid("invalid text edit range"))
+    };
+    // Each edit with its old and new length in graphemes.
+    let mut joined: Vec<(Edit, usize, usize)> = Vec::new();
+    for edit in &diff.edits {
+        let old = count(diff.before, edit.old.clone())?;
+        let new = count(diff.after, edit.new.clone())?;
+        let mut next = (edit.clone(), old, new);
+        while let Some((last, old, new)) = joined.last() {
+            let gap = last.old.end..next.0.old.start;
+            let kept = count(diff.before, gap.clone())?;
+            if kept > (*old).max(*new).min(next.1.max(next.2))
+                || diff.before.get(gap).is_some_and(|text| text.contains('\n'))
+            {
+                break;
+            }
+            next = (
+                Edit {
+                    old: last.old.start..next.0.old.end,
+                    new: last.new.start..next.0.new.end,
+                },
+                old + kept + next.1,
+                new + kept + next.2,
+            );
+            joined.pop();
+        }
+        joined.push(next);
+    }
+    Ok(joined.into_iter().map(|(edit, _, _)| edit).collect())
+}
+
+fn inspect<'a>(
+    base: &'a Tree,
+    path: &'a str,
+    edit: Option<&'a File>,
+    exact: bool,
+) -> io::Result<FileEdits<'a>> {
     let before = base.get(path).map_or(&[][..], |f| f.bytes.as_slice());
     let after = edit.map_or(&[][..], |f| f.bytes.as_slice());
     let diff = TextDiff::between(before, after);
@@ -168,7 +216,8 @@ fn inspect<'a>(base: &'a Tree, path: &'a str, edit: Option<&'a File>) -> io::Res
     if let Some(diff) = diff {
         let mut old = Cursor::new(diff.before);
         let mut new = Cursor::new(diff.after);
-        for edit in diff.edits {
+        let edits = if exact { diff.edits } else { readable(&diff)? };
+        for edit in edits {
             file.edits.push(Replacement {
                 old: old.span(edit.old)?,
                 new: new.span(edit.new)?,
@@ -193,7 +242,7 @@ fn describe(
         write!(out, ",\"files\":[")?;
     }
     for (i, (path, edit)) in result.iter().enumerate() {
-        let file = inspect(base, path, edit.as_ref())?;
+        let file = inspect(base, path, edit.as_ref(), json)?;
         if json {
             if i != 0 {
                 write!(out, ",")?;
@@ -240,5 +289,68 @@ fn excerpt(text: &str) -> String {
         format!("{prefix:?}… ({} bytes)", text.len())
     } else {
         format!("{text:?}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(before: &str, after: &str) -> io::Result<Vec<(String, String)>> {
+        let diff = TextDiff::between(before.as_bytes(), after.as_bytes())
+            .ok_or_else(|| invalid("not text"))?;
+        let edits = readable(&diff)?;
+        assert_eq!(
+            litze::text::replay(before, after, &edits).as_deref(),
+            Ok(after)
+        );
+        Ok(edits
+            .into_iter()
+            .map(|edit| {
+                let text = |text: &str, range: Range<usize>| {
+                    text.get(range).unwrap_or_default().to_string()
+                };
+                (text(before, edit.old), text(after, edit.new))
+            })
+            .collect())
+    }
+
+    fn pairs(entries: &[(&str, &str)]) -> Vec<(String, String)> {
+        entries
+            .iter()
+            .map(|(old, new)| ((*old).to_string(), (*new).to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn rewritten_lines_read_as_one_replacement() -> io::Result<()> {
+        assert_eq!(
+            read(
+                "## Run an agent in a managed tmux session\n",
+                "## Renamed title\n"
+            )?,
+            pairs(&[("un an agent in a managed tmux session", "enamed title")])
+        );
+        // A line break separates changes, however large they are.
+        let found = read("a long first line\nshort\n", "other words\nchanged\n")?;
+        assert!(
+            found.iter().all(|(old, _)| !old.contains('\n')),
+            "{found:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn small_separate_edits_stay_separate() -> io::Result<()> {
+        assert_eq!(read("Ctrl+F\n", "Ctrl+K\n")?, pairs(&[("F", "K")]));
+        assert_eq!(
+            read("search(10, 40)", "search(20, 60)")?,
+            pairs(&[("1", "2"), ("4", "6")])
+        );
+        assert_eq!(
+            read("limit: 0, icon: false", "limit: 2, icon: true")?.len(),
+            2
+        );
+        Ok(())
     }
 }
