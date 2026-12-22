@@ -157,6 +157,15 @@ struct FileEdits<'a> {
     edits: Vec<Replacement<'a>>,
 }
 
+/// An edit with its lengths in graphemes.
+struct Joined {
+    edit: Edit,
+    old: usize,
+    new: usize,
+    /// Unchanged graphemes since the previous edit, if on the same line.
+    gap: Option<usize>,
+}
+
 /// Joins edits around text that only matches by chance, so a rewritten line
 /// reads as one replacement. The unchanged stretch must be no longer than
 /// the edits on both sides and stay on one line. The exact edits still go
@@ -167,33 +176,44 @@ fn readable(diff: &TextDiff<'_>) -> io::Result<Vec<Edit>> {
             .map(|part| part.graphemes(true).count())
             .ok_or_else(|| invalid("invalid text edit range"))
     };
-    // Each edit with its old and new length in graphemes.
-    let mut joined: Vec<(Edit, usize, usize)> = Vec::new();
+    // Measure each unchanged stretch once, however often edits join.
+    let mut joined: Vec<Joined> = Vec::new();
+    let mut at = 0;
     for edit in &diff.edits {
-        let old = count(diff.before, edit.old.clone())?;
-        let new = count(diff.after, edit.new.clone())?;
-        let mut next = (edit.clone(), old, new);
-        while let Some((last, old, new)) = joined.last() {
-            let gap = last.old.end..next.0.old.start;
-            let kept = count(diff.before, gap.clone())?;
-            if kept > (*old).max(*new).min(next.1.max(next.2))
-                || diff.before.get(gap).is_some_and(|text| text.contains('\n'))
-            {
+        let gap = at..edit.old.start;
+        at = edit.old.end;
+        let line_break = diff
+            .before
+            .get(gap.clone())
+            .is_none_or(|text| text.contains('\n'));
+        let mut next = Joined {
+            old: count(diff.before, edit.old.clone())?,
+            new: count(diff.after, edit.new.clone())?,
+            gap: if line_break {
+                None
+            } else {
+                Some(count(diff.before, gap)?)
+            },
+            edit: edit.clone(),
+        };
+        while let (Some(last), Some(kept)) = (joined.last(), next.gap) {
+            if kept > last.old.max(last.new).min(next.old.max(next.new)) {
                 break;
             }
-            next = (
-                Edit {
-                    old: last.old.start..next.0.old.end,
-                    new: last.new.start..next.0.new.end,
+            next = Joined {
+                edit: Edit {
+                    old: last.edit.old.start..next.edit.old.end,
+                    new: last.edit.new.start..next.edit.new.end,
                 },
-                old + kept + next.1,
-                new + kept + next.2,
-            );
+                old: last.old + kept + next.old,
+                new: last.new + kept + next.new,
+                gap: last.gap,
+            };
             joined.pop();
         }
         joined.push(next);
     }
-    Ok(joined.into_iter().map(|(edit, _, _)| edit).collect())
+    Ok(joined.into_iter().map(|joined| joined.edit).collect())
 }
 
 fn inspect<'a>(
