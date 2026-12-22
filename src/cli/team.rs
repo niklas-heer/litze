@@ -28,7 +28,8 @@
 //!
 //! - Trusted local, single-user use. Pause the agents while `try` captures
 //!   their workspaces, and keep the original checkout idle during `apply`.
-//! - Regular files only. Changing the executable bit of a tracked file is
+//! - Edits cover regular files only. Symlinks tracked at the base are carried
+//!   unchanged (see `links`). Changing the executable bit of a tracked file is
 //!   refused. A rename is recorded as a deletion plus an addition.
 //! - `apply` writes files one by one. A crash or power loss can leave it
 //!   partly applied. Use recover to finish an interrupted apply. Neither
@@ -39,6 +40,7 @@ mod apply;
 mod diff;
 mod files;
 mod identity;
+mod links;
 mod report;
 mod status;
 
@@ -55,6 +57,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use identity::Digest;
+use links::Links;
 
 /// One regular file: its bytes and whether it is executable.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,6 +79,8 @@ const BLOBS: &str = "blobs";
 const SESSION_FILE: &str = "session.json";
 const REVIEW_FILE: &str = "review.json";
 const SESSION_FORMAT: u32 = 2;
+/// Sessions whose base has symlinks. Builds that would drop them refuse it.
+const LINKED_SESSION_FORMAT: u32 = 3;
 /// Reviews whose result is the plain composition of their inputs.
 const REVIEW_FORMAT: u32 = 2;
 /// Reviews that combined text edits. Their saved result is replayed, never
@@ -220,8 +225,8 @@ fn start(session: &Path, agents: &[&str]) -> io::Result<()> {
         .to_str()
         .ok_or_else(|| invalid("the repository path must be UTF-8"))?
         .to_string();
-    let tree = files::snapshot(&repo, &commit)?;
-    check_layout(&tree, &tree)?;
+    let (tree, links) = files::snapshot(&repo, &commit)?;
+    check_layout(&tree, &tree, &links)?;
 
     let root = parent.join(name);
     match create_private_dir(&root) {
@@ -234,8 +239,8 @@ fn start(session: &Path, agents: &[&str]) -> io::Result<()> {
         }
         Err(err) => return Err(annotate(&err, &root.display().to_string())),
     }
-    if let Err(err) =
-        lock(&root, true).and_then(|_guard| populate(&root, repo_text, &commit, &tree, agents))
+    if let Err(err) = lock(&root, true)
+        .and_then(|_guard| populate(&root, repo_text, &commit, &tree, &links, agents))
     {
         // The directory was created above, so everything in it is ours.
         fs::remove_dir_all(&root).ok();
@@ -258,12 +263,13 @@ fn populate(
     repo: String,
     commit: &str,
     tree: &Tree,
+    links: &Links,
     agents: &[&str],
 ) -> io::Result<()> {
     for agent in agents {
-        files::materialize(&root.join(agent), tree)?;
+        files::materialize(&root.join(agent), tree, links)?;
     }
-    save_base(root, repo, commit, tree, agents)
+    save_base(root, repo, commit, tree, links, agents)
 }
 
 /// Publish the session manifest last so an interrupted setup is never
@@ -273,6 +279,7 @@ fn save_base(
     repo: String,
     commit: &str,
     tree: &Tree,
+    links: &Links,
     agents: &[&str],
 ) -> io::Result<()> {
     let meta = root.join(META);
@@ -297,12 +304,13 @@ fn save_base(
         base.insert(path.clone(), entry);
     }
     let mut record = SessionRecord {
-        format: SESSION_FORMAT,
+        format: session_format(links),
         repo,
         commit: commit.to_string(),
         base_tree: snapshot_of(tree).tree_id(),
         agents: agents.iter().map(|agent| String::from(*agent)).collect(),
         base,
+        links: links.clone(),
         identity: Digest::UNSET,
     };
     record.identity = identity::session(&record);
@@ -335,7 +343,7 @@ fn try_review(session: &Path, review: &str, rest: &[&str]) -> io::Result<()> {
     let mut inputs = Inputs::default();
     for agent in &agents {
         let context = format!("agent {agent}");
-        let current = files::scan(&session.root.join(agent), &base)
+        let current = files::scan(&session.root.join(agent), &base, &session.record.links)
             .map_err(|err| annotate(&err, &context))?;
         let edits = agent_edits(&base, &current).map_err(|err| annotate(&err, &context))?;
         inputs.agents.push((String::from(*agent), edits));
@@ -432,7 +440,8 @@ fn save_review(
     inputs: &Inputs,
     composed: &Composed,
 ) -> io::Result<ReviewRecord> {
-    let tree = checked_tree(base, &composed.result)?;
+    let links = &session.record.links;
+    let tree = checked_tree(base, &composed.result, links)?;
     let records = session.meta().join(REVIEWS);
     fs::create_dir_all(&records)?;
     let record_dir = records.join(review);
@@ -454,7 +463,7 @@ fn save_review(
     fs::create_dir(&metadata)?;
     write_new_json(&metadata.join(REVIEW_FILE), &record)?;
     let draft = stage.path().join("copy");
-    files::materialize(&draft, &tree)?;
+    files::materialize(&draft, &tree, links)?;
     fs::rename(draft, &copy)?;
     if let Err(err) = fs::rename(metadata, record_dir) {
         let _ = fs::rename(&copy, stage.path().join("copy"));
@@ -595,8 +604,9 @@ fn check_review_copy(
     }
     // A build can create a large output tree. Only inspect the paths the
     // reviewer was given, including files the review was meant to delete.
-    let mut changed = Vec::new();
-    let tree = checked_tree(base, &frozen.result)?;
+    let links = &session.record.links;
+    let mut changed = links::changed(&copy, links)?;
+    let tree = checked_tree(base, &frozen.result, links)?;
     for (path, file) in &tree {
         if files::read_tracked(&copy, path, file.executable)?.as_ref() != Some(file) {
             changed.push(path.as_str());
@@ -852,9 +862,9 @@ fn new_mode(path: &str, bytes: &[u8], sources: &[&Edits]) -> io::Result<bool> {
 /// Only the commands that create or check a review directory need all
 /// files. Keep status and diff proportional to the saved edits after
 /// loading the shared base.
-fn checked_tree(base: &Tree, edits: &Edits) -> io::Result<Tree> {
+fn checked_tree(base: &Tree, edits: &Edits, links: &Links) -> io::Result<Tree> {
     let tree = apply_edits(base, edits);
-    check_layout(base, &tree)?;
+    check_layout(base, &tree, links)?;
     Ok(tree)
 }
 
@@ -874,10 +884,11 @@ fn apply_edits(base: &Tree, edits: &Edits) -> Tree {
 }
 
 /// Every path must be valid, no file may sit where another path needs a
-/// directory, and no new spelling may differ from another only in case.
-fn check_layout(base: &Tree, tree: &Tree) -> io::Result<()> {
+/// directory, no file may replace or sit below a symlink, and no new spelling
+/// may differ from another only in case.
+fn check_layout(base: &Tree, tree: &Tree, links: &Links) -> io::Result<()> {
     let mut known: BTreeSet<&str> = BTreeSet::new();
-    for path in base.keys() {
+    for path in base.keys().chain(links.keys()) {
         known.extend(prefixes(path));
     }
     let mut spellings: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
@@ -891,6 +902,11 @@ fn check_layout(base: &Tree, tree: &Tree) -> io::Result<()> {
     }
     for path in tree.keys() {
         files::validate(path)?;
+        if let Some(link) = prefixes(path).find(|prefix| links.contains_key(*prefix)) {
+            return Err(invalid(format!(
+                "{path} would replace or sit below the tracked symlink {link}"
+            )));
+        }
         if !base.contains_key(path) && known.contains(path.as_str()) {
             return Err(invalid(format!(
                 "{path} changes from a directory to a file"
@@ -976,6 +992,9 @@ struct SessionRecord {
     base_tree: TreeId,
     agents: Vec<String>,
     base: BTreeMap<String, BaseEntry>,
+    /// Symlinks at the base, which no agent may change.
+    #[serde(default, skip_serializing_if = "Links::is_empty")]
+    links: Links,
     /// CLI identity of every field above, including executable bits.
     identity: Digest,
 }
@@ -1074,11 +1093,11 @@ impl Session {
             )));
         }
         let record: SessionRecord = read_json(&file)?;
-        if record.format != SESSION_FORMAT {
+        if record.format != session_format(&record.links) {
             return Err(corrupt(
                 &file,
                 format!(
-                    "format {} is not supported, only {SESSION_FORMAT}",
+                    "format {} is not supported here, only {SESSION_FORMAT}, or {LINKED_SESSION_FORMAT} with symlinks",
                     record.format
                 ),
             ));
@@ -1101,6 +1120,7 @@ impl Session {
         for path in record.base.keys() {
             files::validate(path).map_err(|err| corrupt(&file, err))?;
         }
+        links::check(&record.links).map_err(|err| corrupt(&file, err))?;
         Ok(Self {
             root,
             record,
@@ -1316,6 +1336,14 @@ impl Store {
 // ---------------------------------------------------------------------------
 // Small helpers
 
+fn session_format(links: &Links) -> u32 {
+    if links.is_empty() {
+        SESSION_FORMAT
+    } else {
+        LINKED_SESSION_FORMAT
+    }
+}
+
 fn check_name(kind: &str, name: &str) -> io::Result<()> {
     let mut chars = name.chars();
     let starts = chars.next().is_some_and(|c| c.is_ascii_alphanumeric());
@@ -1492,18 +1520,18 @@ mod tests {
     #[test]
     fn layout_rejects_file_directory_and_case_collisions() {
         let base = tree(&[("src/lib.rs", "x"), ("README", "r")]);
-        assert!(check_layout(&base, &base).is_ok());
+        assert!(check_layout(&base, &base, &Links::new()).is_ok());
         let file_and_dir = tree(&[("src/lib.rs", "x"), ("src", "y")]);
-        assert!(check_layout(&base, &file_and_dir).is_err());
+        assert!(check_layout(&base, &file_and_dir, &Links::new()).is_err());
         let nested = tree(&[("README", "r"), ("README/more", "y")]);
-        assert!(check_layout(&base, &nested).is_err());
+        assert!(check_layout(&base, &nested, &Links::new()).is_err());
         let case = tree(&[("README", "r"), ("readme", "y")]);
-        assert!(check_layout(&base, &case).is_err());
+        assert!(check_layout(&base, &case, &Links::new()).is_err());
         let dir_case = tree(&[("src/lib.rs", "x"), ("SRC/main.rs", "y")]);
-        assert!(check_layout(&base, &dir_case).is_err());
+        assert!(check_layout(&base, &dir_case, &Links::new()).is_err());
         // A collision already present in the base is left alone.
         let both = tree(&[("README", "r"), ("readme", "y")]);
-        assert!(check_layout(&both, &both).is_ok());
+        assert!(check_layout(&both, &both, &Links::new()).is_ok());
     }
 
     #[test]
@@ -1541,7 +1569,7 @@ mod tests {
         ]);
         assert_eq!(composed.result, expected);
         assert_eq!(
-            checked_tree(&base, &composed.result)?,
+            checked_tree(&base, &composed.result, &Links::new())?,
             apply_edits(&base, &expected)
         );
         assert_eq!(composed.revisions.len(), 2);
@@ -1586,7 +1614,7 @@ mod tests {
             ("two", edits(&[("x/y", Some(file("g", false)))])),
         ]);
         let result = compose_inputs(&base, &snapshot, &inputs)
-            .and_then(|composed| checked_tree(&base, &composed.result));
+            .and_then(|composed| checked_tree(&base, &composed.result, &Links::new()));
         assert!(matches!(&result, Err(err) if err.to_string().contains("directory")));
     }
 
@@ -1666,7 +1694,14 @@ mod tests {
         base.insert("run".into(), file("#!", true));
         let root = dir.join("s");
         create_private_dir(&root)?;
-        populate(&root, "/repo".into(), &"a".repeat(40), &base, &["one"])?;
+        populate(
+            &root,
+            "/repo".into(),
+            &"a".repeat(40),
+            &base,
+            &Links::new(),
+            &["one"],
+        )?;
         Session::open(&root)
     }
 
@@ -1736,6 +1771,7 @@ mod tests {
             "/repo".into(),
             &"a".repeat(40),
             &base,
+            &Links::new(),
             &["one", "two"],
         )?;
         let session = Session::open(&root)?;

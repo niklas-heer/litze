@@ -53,6 +53,22 @@ there. There’s no Git index in these copies, so turn off any instruction
 that tells the agent to commit or push. Each directory is writable by
 the same user. Run only agents you trust.
 
+### Projects with symlinks
+
+Many projects link `CLAUDE.md` to `AGENTS.md` or share a skills folder
+between coding tools. Preview 2 can’t start a session in a project that
+tracks symlinks in Git. Builds from `main` can.
+
+Each agent and review gets the same links. If an agent edits `CLAUDE.md`,
+the change shows up under `AGENTS.md`. The links themselves stay fixed
+for the whole session. If an agent deletes a link or saves a regular file
+in its place, Litze names it and stops. Move the edits to the file the
+link points to and restore the link. To add or change a link, commit it
+in your checkout and run [advance](#keep-working-after-a-commit).
+
+Litze refuses to start if a tracked link points outside the project.
+An agent could follow that link and edit your original files.
+
 ## See what’s in progress
 
 ```sh
@@ -104,8 +120,10 @@ litze diff ../search first --json
 Plain `litze diff` prints a Git patch. Litze computes the text ranges
 from the file contents, so Git may group changes differently.
 With `--edits`, Litze quotes
-whitespace and line breaks and shortens long replacements. With `--json`,
-you get the complete replacement text for each edit. The version 1
+whitespace and line breaks and shortens long replacements. If someone
+rewrote most of a line, builds from `main` show one replacement and skip
+the few letters that happen to match. With `--json`, you get every exact
+edit with its complete text. The version 1
 document identifies the base commit and the source. A review has a name
 and identity. A live draft has an agent name, revision and work identity.
 
@@ -318,7 +336,7 @@ command runs, Litze stops.
   `status` reads every agent’s files. `try` reads only the selected
   agents. Both commands also read the full base. `status` verifies
   saved reviews, so it takes longer as you save more edits.
-- Use ordinary files with UTF-8 paths. Avoid symlinks, submodules,
+- Use ordinary files with UTF-8 paths. Avoid submodules,
   case-only renames and file-to-directory replacements. Litze preserves
   executable bits on added and borrowed files. Changing the executable
   bit of an existing tracked file stops capture. A move in an

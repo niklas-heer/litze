@@ -36,6 +36,16 @@ preview 2. Preview 2 can read sessions and reviews saved by preview 1
 in format 2. Reviews that combine distinct text edits use format 3,
 which preview 1 can’t read.
 
+## On main since preview 2
+
+These changes aren’t in the preview 2 downloads yet. To try them, build
+the CLI from the `main` branch.
+
+- Start a session in a project that [tracks symlinks](agents.md#projects-with-symlinks),
+  such as `CLAUDE.md` pointing to `AGENTS.md`. These sessions use a new
+  format that preview 2 can’t open. Other sessions keep the old format.
+- `litze diff --edits` shows a rewritten line as one replacement.
+
 ## Install from source
 
 Clone the release into a new directory. With rustup, Cargo uses the

@@ -156,6 +156,14 @@ pub(super) fn session(record: &SessionRecord) -> Digest {
             .id(entry.blob.as_bytes())
             .mode(entry.executable);
     }
+    // Only a format that carries links adds them, so the identities of
+    // sessions without links stay the same.
+    if !record.links.is_empty() {
+        enc.count(record.links.len());
+        for (path, target) in &record.links {
+            enc.text(path).text(target);
+        }
+    }
     enc.finish()
 }
 

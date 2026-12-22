@@ -28,7 +28,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::{
-    Edits, File, REVIEWS, Session, Tree, agent_edits, annotate, apply_edits, check_layout,
+    Edits, File, Links, REVIEWS, Session, Tree, agent_edits, annotate, apply_edits, check_layout,
     create_private_dir, files, invalid, load_review, print_edits, save_base, session_root,
 };
 
@@ -66,8 +66,8 @@ pub(super) fn run(session: &Path, next: &Path, after: &[&str]) -> io::Result<()>
     }
     let root = destination(&target, &repo, &old.root)?;
     let (base, snapshot) = old.base()?;
-    let head = files::snapshot(&repo, &commit)?;
-    check_layout(&head, &head)?;
+    let (head, links) = files::snapshot(&repo, &commit)?;
+    check_layout(&head, &head, &links)?;
 
     let mut ancestors: BTreeMap<String, Edits> = BTreeMap::new();
     for review in after {
@@ -88,7 +88,7 @@ pub(super) fn run(session: &Path, next: &Path, after: &[&str]) -> io::Result<()>
         }
     }
     drop(snapshot);
-    let plans = plan(&old, &base, &head, &ancestors)?;
+    let plans = plan(&old, &base, &head, &links, &ancestors)?;
     drop(base);
 
     match create_private_dir(&root) {
@@ -101,8 +101,8 @@ pub(super) fn run(session: &Path, next: &Path, after: &[&str]) -> io::Result<()>
         }
         Err(err) => return Err(annotate(&err, &root.display().to_string())),
     }
-    if let Err(err) =
-        super::lock(&root, true).and_then(|_guard| fill(&root, &old, &commit, &head, &plans))
+    if let Err(err) = super::lock(&root, true)
+        .and_then(|_guard| fill(&root, &old, &commit, &head, &links, &plans))
     {
         // The directory was created above, so everything in it is ours.
         fs::remove_dir_all(&root).ok();
@@ -199,6 +199,7 @@ fn plan<'a>(
     old: &'a Session,
     base: &Tree,
     head: &Tree,
+    links: &Links,
     ancestors: &BTreeMap<String, Edits>,
 ) -> io::Result<Vec<Plan<'a>>> {
     let empty = Edits::new();
@@ -207,7 +208,7 @@ fn plan<'a>(
     for agent in &old.record.agents {
         let dir = old.root.join(agent);
         let frozen = ancestors.get(agent).unwrap_or(&empty);
-        let live = match files::scan(&dir, base).and_then(|mut current| {
+        let live = match files::scan(&dir, base, &old.record.links).and_then(|mut current| {
             // A newly ignored addition is tracked once its review lands.
             // Read it explicitly so ignoring it cannot imply deletion.
             for (path, file) in frozen {
@@ -230,14 +231,14 @@ fn plan<'a>(
                 continue;
             }
         };
-        match rebase(base, head, &live, frozen) {
+        match rebase(base, head, links, &live, frozen) {
             Ok((delta, combined)) => plans.push(Plan {
                 agent,
                 delta,
                 combined,
             }),
-            Err(lines) => problems.extend(
-                lines
+            Err(reasons) => problems.extend(
+                reasons
                     .into_iter()
                     .map(|line| format!("agent {agent}: {line}")),
             ),
@@ -257,6 +258,7 @@ fn plan<'a>(
 fn rebase(
     base: &Tree,
     head: &Tree,
+    links: &Links,
     live: &Edits,
     frozen: &Edits,
 ) -> Result<(Edits, Vec<String>), Vec<String>> {
@@ -292,7 +294,7 @@ fn rebase(
         return Ok((merged, combined));
     }
     let tree = apply_edits(head, &merged);
-    check_layout(head, &tree).map_err(|err| vec![err.to_string()])?;
+    check_layout(head, &tree, links).map_err(|err| vec![err.to_string()])?;
     let delta = agent_edits(head, &tree).map_err(|err| vec![err.to_string()])?;
     Ok((delta, combined))
 }
@@ -353,18 +355,26 @@ fn pick<'v, T: PartialEq>(ancestor: &'v T, ours: &'v T, theirs: &'v T) -> Option
 
 /// Fills the freshly created `root`, then checks that a scan of each new
 /// workspace finds exactly the carried edits.
-fn fill(root: &Path, old: &Session, commit: &str, head: &Tree, plans: &[Plan]) -> io::Result<()> {
+fn fill(
+    root: &Path,
+    old: &Session,
+    commit: &str,
+    head: &Tree,
+    links: &Links,
+    plans: &[Plan],
+) -> io::Result<()> {
     let agents: Vec<&str> = old.record.agents.iter().map(String::as_str).collect();
 
     let mut problems = Vec::new();
     for plan in plans {
         let dir = root.join(plan.agent);
         if plan.delta.is_empty() {
-            files::materialize(&dir, head)?;
+            files::materialize(&dir, head, links)?;
             continue;
         }
-        files::materialize(&dir, &apply_edits(head, &plan.delta))?;
-        let found = files::scan(&dir, head).and_then(|current| agent_edits(head, &current))?;
+        files::materialize(&dir, &apply_edits(head, &plan.delta), links)?;
+        let found =
+            files::scan(&dir, head, links).and_then(|current| agent_edits(head, &current))?;
         let missing: Vec<&str> = plan
             .delta
             .iter()
@@ -387,7 +397,7 @@ fn fill(root: &Path, old: &Session, commit: &str, head: &Tree, plans: &[Plan]) -
                 "HEAD moved while advancing. Pause Git writes and retry.",
             ));
         }
-        return save_base(root, old.record.repo.clone(), commit, head, &agents);
+        return save_base(root, old.record.repo.clone(), commit, head, links, &agents);
     }
     Err(invalid(format!(
         "cannot advance; nothing was created. A scan of the new workspaces would not carry this work, probably because a .gitignore at HEAD now ignores it:\n  {}\nMove or rename the files in the agent's workspace, or commit an exception, then advance again.",

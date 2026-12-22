@@ -1183,3 +1183,163 @@ fn combined_reviews_use_format_3_and_refuse_a_damaged_merged_result() -> TestRes
     assert_eq!(read(&f.repo, "b.txt")?, "alpha\nBETA\n");
     Ok(())
 }
+
+/// The layout of a project set up for coding agents: one linked file and one
+/// linked directory.
+#[cfg(unix)]
+fn link_agent_files(f: &Fixture) -> TestResult {
+    use std::os::unix::fs::symlink;
+    write(&f.repo, "AGENTS.md", "Use stable Rust.\n")?;
+    write(&f.repo, ".agents/skills/check/SKILL.md", "Run the tests.\n")?;
+    fs::create_dir_all(f.repo.join(".claude/skills"))?;
+    symlink("AGENTS.md", f.repo.join("CLAUDE.md"))?;
+    symlink(
+        "../../.agents/skills/check",
+        f.repo.join(".claude/skills/check"),
+    )?;
+    f.commit(&f.repo, "agent files")
+}
+
+#[cfg(unix)]
+#[test]
+fn tracked_symlinks_survive_a_whole_session() -> TestResult {
+    let f = Fixture::new()?;
+    link_agent_files(&f)?;
+    f.start(&["a1", "a2"])?;
+    let skill = Path::new("../../.agents/skills/check");
+    let has_links = |root: &Path| -> Result<bool, Box<dyn Error>> {
+        Ok(
+            fs::read_link(root.join("CLAUDE.md"))? == Path::new("AGENTS.md")
+                && fs::read_link(root.join(".claude/skills/check"))? == skill,
+        )
+    };
+    assert!(has_links(&f.agent("a1"))?);
+    let status = f.ok(&f.repo, &["status", f.sess()])?;
+    assert!(status.contains("agent a1: 0 changed path(s)"), "{status}");
+
+    // Edits through a link reach the copy's own file, never the checkout.
+    write(&f.agent("a1"), "CLAUDE.md", "Use stable Rust 2024.\n")?;
+    write(
+        &f.agent("a2"),
+        ".claude/skills/check/extra.md",
+        "More tests.\n",
+    )?;
+    assert_eq!(read(&f.repo, "AGENTS.md")?, "Use stable Rust.\n");
+    let status = f.ok(&f.repo, &["status", f.sess()])?;
+    assert!(status.contains("  modified AGENTS.md\n"), "{status}");
+    assert!(
+        status.contains("  added .agents/skills/check/extra.md\n"),
+        "{status}"
+    );
+    assert!(!status.contains("CLAUDE.md"), "{status}");
+
+    f.try_review("first", &["a1", "a2"])?;
+    assert!(has_links(&f.session.join("reviews/first"))?);
+    let patch = f.ok(&f.repo, &["diff", f.sess(), "first"])?;
+    assert!(patch.contains("+Use stable Rust 2024."), "{patch}");
+    f.ok(&f.repo, &["apply", f.sess(), "first"])?;
+    assert!(has_links(&f.repo)?);
+    assert_eq!(read(&f.repo, "CLAUDE.md")?, "Use stable Rust 2024.\n");
+    let changed = f.git(&f.repo, &["status", "--porcelain", "-uall"])?;
+    assert_eq!(changed, " M AGENTS.md\n?? .agents/skills/check/extra.md\n");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn changed_symlinks_are_reported_never_dropped() -> TestResult {
+    use std::os::unix::fs::symlink;
+    let f = Fixture::new()?;
+    link_agent_files(&f)?;
+    f.start(&["a1", "a2"])?;
+
+    // Many editors save by renaming a new file over the path.
+    let link = f.agent("a1").join("CLAUDE.md");
+    fs::remove_file(&link)?;
+    write(&f.agent("a1"), "CLAUDE.md", "replaced\n")?;
+    write(&f.agent("a2"), "a.txt", "edit\n")?;
+    let error = f.fails(&f.repo, &["try", f.sess(), "first", "a1"])?;
+    assert!(error.contains("CLAUDE.md -> AGENTS.md"), "{error}");
+    let status = f.litze(&f.repo, &["status", f.sess()])?;
+    assert!(!status.status.success());
+    assert!(text(&status.stdout).contains("agent a2: 1 changed path(s)"));
+
+    // Retargeting and deleting are refused too, also when a rule ignores it.
+    fs::remove_file(&link)?;
+    symlink("a.txt", &link)?;
+    f.fails(&f.repo, &["try", f.sess(), "first", "a1"])?;
+    fs::remove_file(&link)?;
+    write(&f.agent("a1"), ".gitignore", "target/\nCLAUDE.md\n")?;
+    f.fails(&f.repo, &["diff", f.sess(), "--agent", "a1"])?;
+    symlink("AGENTS.md", &link)?;
+    f.try_review("first", &["a1", "a2"])?;
+
+    // A link edited in the review copy would be lost by apply.
+    let copy = f.session.join("reviews/first/CLAUDE.md");
+    fs::remove_file(&copy)?;
+    fs::write(&copy, "hand edit")?;
+    let error = f.fails(&f.repo, &["apply", f.sess(), "first"])?;
+    assert!(error.contains("CLAUDE.md"), "{error}");
+    assert_eq!(read(&f.repo, "a.txt")?, "one\ntwo\nthree\n");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinks_out_of_the_project_and_files_below_links_are_refused() -> TestResult {
+    let f = Fixture::new()?;
+    link_agent_files(&f)?;
+    f.start(&["a1"])?;
+    write(&f.agent("a1"), "a.txt", "edit\n")?;
+    let other = f.repo.to_str().ok_or("path")?;
+    for dest in ["CLAUDE.md", ".claude/skills/check/b.txt", "claude.md"] {
+        f.fails(
+            &f.repo,
+            &[
+                "try",
+                f.sess(),
+                "first",
+                "a1",
+                "--from",
+                other,
+                "b.txt",
+                dest,
+            ],
+        )?;
+        assert!(!f.session.join("reviews/first").exists(), "{dest}");
+    }
+
+    std::os::unix::fs::symlink(&f.repo, f.repo.join("self"))?;
+    f.commit(&f.repo, "absolute link")?;
+    let second = f.root.join("second");
+    let error = f.fails(&f.repo, &["start", second.to_str().ok_or("path")?, "a1"])?;
+    assert!(
+        error.contains("self is a symlink") && error.contains("absolute"),
+        "{error}"
+    );
+    assert!(!second.exists());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn session_format_protects_links_and_keeps_plain_sessions_unchanged() -> TestResult {
+    let f = Fixture::new()?;
+    f.start(&["a1"])?;
+    let manifest = read(&f.session, ".litze/session.json")?;
+    assert!(manifest.contains("\"format\": 2") && !manifest.contains("\"links\""));
+    fs::remove_dir_all(&f.session)?;
+
+    link_agent_files(&f)?;
+    f.start(&["a1"])?;
+    let manifest = read(&f.session, ".litze/session.json")?;
+    assert!(manifest.contains("\"format\": 3"));
+    write(
+        &f.session,
+        ".litze/session.json",
+        &manifest.replace("\"CLAUDE.md\": \"AGENTS.md\"", "\"CLAUDE.md\": \"a.txt\""),
+    )?;
+    let error = f.fails(&f.repo, &["status", f.sess()])?;
+    assert!(error.contains("identity"), "{error}");
+    Ok(())
+}

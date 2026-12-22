@@ -870,3 +870,53 @@ fn independent_head_changes_combine_with_live_text() -> TestResult {
     );
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn advance_takes_symlinks_from_head_and_refuses_edits_in_their_place() -> TestResult {
+    use std::os::unix::fs::symlink;
+    let f = Fixture::new()?;
+    symlink("a.txt", f.repo.join("link"))?;
+    f.commit("link")?;
+    let old = f.start("old", &["api", "ui"])?;
+    write(&old.join("api"), "link", "one\ntwo\nthree\nfour\n")?;
+    write(&old.join("ui"), "dir/d.txt", "mine\n")?;
+
+    // HEAD retargets one link, turns another path into one and adds a third.
+    fs::remove_file(f.repo.join("link"))?;
+    symlink("b.txt", f.repo.join("link"))?;
+    fs::remove_file(f.repo.join("c.txt"))?;
+    symlink("run.sh", f.repo.join("c.txt"))?;
+    symlink("dir", f.repo.join("shortcut"))?;
+    f.commit("move links")?;
+    let next = f.session("next");
+    f.ok(&["advance", path_str(&old)?, path_str(&next)?])?;
+    for agent in ["api", "ui"] {
+        for (path, target) in [("link", "b.txt"), ("c.txt", "run.sh"), ("shortcut", "dir")] {
+            assert_eq!(
+                fs::read_link(next.join(agent).join(path))?,
+                Path::new(target)
+            );
+        }
+    }
+    assert_eq!(read(&next, "api/a.txt")?, "one\ntwo\nthree\nfour\n");
+    assert_eq!(read(&next, "ui/shortcut/d.txt")?, "mine\n");
+
+    // Work that would land on or below a new link stops the advance.
+    write(&next.join("api"), "notes/plan.md", "api\n")?;
+    write(&next.join("ui"), "extra", "ui\n")?;
+    symlink("dir", f.repo.join("notes"))?;
+    symlink("a.txt", f.repo.join("extra"))?;
+    f.commit("more links")?;
+    let last = f.session("last");
+    let error = f.fails_in(&f.repo, &["advance", path_str(&next)?, path_str(&last)?])?;
+    assert_contains(
+        &error,
+        &[
+            "agent api: notes/plan.md would replace or sit below the tracked symlink notes",
+            "agent ui: extra would replace or sit below the tracked symlink extra",
+        ],
+    );
+    assert!(!last.exists());
+    Ok(())
+}

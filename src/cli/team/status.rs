@@ -27,7 +27,7 @@ pub(super) fn run(path: &Path, json: bool) -> io::Result<()> {
     let mut live = BTreeMap::new();
     let mut agents = Vec::new();
     for name in &session.record.agents {
-        let captured = files::scan(&session.root.join(name), &base)
+        let captured = files::scan(&session.root.join(name), &base, &session.record.links)
             .and_then(|current| agent_edits(&base, &current))
             .and_then(|edits| Ok((change_of(&snapshot, name, &edits)?.revision_id(), edits)));
         let mut agent = Agent {

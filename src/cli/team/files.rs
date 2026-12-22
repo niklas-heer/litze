@@ -1,7 +1,8 @@
 //! Read trees from Git and from agent workspaces, and write trees to disk.
 //!
-//! Only plain regular files are supported. Symlinks, submodules, special files
-//! and paths with `.git` components are refused rather than skipped. Git runs
+//! Edits cover plain regular files. Symlinks tracked at the base are carried
+//! unchanged (see `links`). Other symlinks, submodules, special files and
+//! paths with `.git` components are refused rather than skipped. Git runs
 //! without inherited `GIT_*` variables, without filters and without any
 //! command-line interpolation of file contents.
 
@@ -10,6 +11,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use super::links::{self, Links};
 use super::{File, Tree};
 
 fn invalid(message: impl Into<String>) -> io::Error {
@@ -106,7 +108,7 @@ impl Entry {
             ("blob", "100644") => Ok(false),
             ("blob", "100755") => Ok(true),
             ("blob", "120000") => Err(invalid(format!(
-                "{} is a symlink; only regular files are supported",
+                "{} is a symlink; name the file it points to instead",
                 self.path
             ))),
             ("commit", _) => Err(invalid(format!(
@@ -241,24 +243,39 @@ fn read_blob(reader: &mut impl BufRead, object: &str) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Reads every file of `commit` in `repo`: raw blob bytes and executable bits.
-pub(super) fn snapshot(repo: &Path, commit: &str) -> io::Result<Tree> {
+/// Reads every file of `commit` in `repo`: raw blob bytes and executable
+/// bits. Returns its symlinks separately, checked to stay inside the project.
+pub(super) fn snapshot(repo: &Path, commit: &str) -> io::Result<(Tree, Links)> {
     check_object_id(commit)?;
     let listing = run_git(repo, &["ls-tree", "-r", "-z", "--full-tree", commit])?;
-    let entries = parse_ls_tree(&listing)?;
+    let (linked, entries): (Vec<Entry>, Vec<Entry>) = parse_ls_tree(&listing)?
+        .into_iter()
+        .partition(|entry| entry.kind == "blob" && entry.mode == "120000");
     let mut modes = Vec::with_capacity(entries.len());
     for entry in &entries {
         validate(&entry.path)?;
         modes.push(entry.executable()?);
     }
-    let objects: Vec<&str> = entries.iter().map(|entry| entry.object.as_str()).collect();
-    let blobs = read_blobs(repo, &objects)?;
-    Ok(entries
+    let objects: Vec<&str> = entries
+        .iter()
+        .chain(&linked)
+        .map(|entry| entry.object.as_str())
+        .collect();
+    let mut blobs = read_blobs(repo, &objects)?.into_iter();
+    let tree = entries
         .into_iter()
         .zip(modes)
-        .zip(blobs)
+        .zip(blobs.by_ref())
         .map(|((entry, executable), bytes)| (entry.path, File { bytes, executable }))
-        .collect())
+        .collect();
+    let mut links = Links::new();
+    for (entry, target) in linked.into_iter().zip(blobs) {
+        let target = String::from_utf8(target)
+            .map_err(|_| invalid(format!("{} is a symlink to a non-UTF-8 path", entry.path)))?;
+        links.insert(entry.path, target);
+    }
+    links::check(&links)?;
+    Ok((tree, links))
 }
 
 /// Reads one file from `HEAD` of `repo` and returns the commit ID with it.
@@ -312,12 +329,13 @@ pub(super) fn validate(path: &str) -> io::Result<()> {
     }
 }
 
-/// Writes `tree` into the new directory `root`, which must not exist yet.
-pub(super) fn materialize(root: &Path, tree: &Tree) -> io::Result<()> {
+/// Writes `tree` and then `links` into the new directory `root`, which must
+/// not exist yet.
+pub(super) fn materialize(root: &Path, tree: &Tree, links: &Links) -> io::Result<()> {
     fs::create_dir(root)
         .map_err(|error| context(&error, &format!("cannot create {}", root.display())))?;
     // Only undo a directory creation that succeeded in this call.
-    let result = populate(root, tree);
+    let result = populate(root, tree).and_then(|()| links::create(root, links));
     if result.is_err() {
         fs::remove_dir_all(root).ok();
     }
@@ -406,7 +424,7 @@ fn unsupported(path: &Path, metadata: &fs::Metadata) -> io::Error {
         "a special file"
     };
     invalid(format!(
-        "{} is {what}; only regular files are supported",
+        "{} is {what}; Litze can only add regular files",
         path.display()
     ))
 }
@@ -445,15 +463,17 @@ pub(super) fn read_tracked(root: &Path, path: &str, fallback: bool) -> io::Resul
 
 /// Reads an agent workspace: every file not excluded by the workspace's own
 /// `.gitignore` files, plus every path of `base` that still exists even if
-/// ignored. Missing base paths are deletions. Refuses symlinks, special files
-/// and `.git` entries instead of skipping them.
-pub(super) fn scan(root: &Path, base: &Tree) -> io::Result<Tree> {
+/// ignored. Missing base paths are deletions. The base's `links` must be
+/// unchanged. Refuses other symlinks, special files and `.git` entries
+/// instead of skipping them.
+pub(super) fn scan(root: &Path, base: &Tree, links: &Links) -> io::Result<Tree> {
     if !fs::symlink_metadata(root)?.is_dir() {
         return Err(invalid(format!(
             "{} must be a real directory",
             root.display()
         )));
     }
+    links::verify(root, links)?;
     let walker = ignore::WalkBuilder::new(root)
         .standard_filters(false)
         .git_ignore(true)
@@ -477,7 +497,7 @@ pub(super) fn scan(root: &Path, base: &Tree) -> io::Result<Tree> {
             ))
         })?;
         let kind = metadata.file_type();
-        if kind.is_dir() {
+        if kind.is_dir() || (kind.is_symlink() && links.contains_key(&path)) {
             continue;
         }
         if !kind.is_file() {
@@ -534,7 +554,7 @@ mod tests {
 
     /// A repository with one commit holding `files`.
     fn repository(dir: &Path, files: &Tree) -> io::Result<()> {
-        materialize(dir, files)?;
+        materialize(dir, files, &Links::new())?;
         fixture_git(dir, &["init", "-q"])?;
         fixture_git(dir, &["add", "-A"])?;
         fixture_git(dir, &["commit", "-q", "--no-verify", "-m", "fixture"])?;
@@ -593,15 +613,15 @@ mod tests {
             ("deep/a/b/c.bin", &[0, 159, 255, b'\n', 13], false),
             ("empty", b"", false),
         ]);
-        materialize(&root, &files)?;
-        assert_eq!(scan(&root, &files)?, files);
+        materialize(&root, &files, &Links::new())?;
+        assert_eq!(scan(&root, &files, &Links::new())?, files);
         Ok(())
     }
 
     #[test]
     fn materialize_refuses_existing_directory() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
-        let result = materialize(temp.path(), &tree(&[("a", b"a", false)]));
+        let result = materialize(temp.path(), &tree(&[("a", b"a", false)]), &Links::new());
         assert_eq!(
             result.err().map(|error| error.kind()),
             Some(io::ErrorKind::AlreadyExists)
@@ -613,7 +633,7 @@ mod tests {
     fn materialize_refuses_unsafe_paths() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
         let root = temp.path().join("work");
-        assert!(materialize(&root, &tree(&[("../escape", b"x", false)])).is_err());
+        assert!(materialize(&root, &tree(&[("../escape", b"x", false)]), &Links::new()).is_err());
         assert!(!temp.path().join("escape").exists());
         Ok(())
     }
@@ -627,7 +647,7 @@ mod tests {
             ("edit", b"old", false),
             ("gone/x", b"x", false),
         ]);
-        materialize(&root, &base)?;
+        materialize(&root, &base, &Links::new())?;
         fs::write(root.join("edit"), b"new")?;
         fs::remove_dir_all(root.join("gone"))?;
         fs::write(root.join("added"), b"+")?;
@@ -636,7 +656,7 @@ mod tests {
             ("edit", b"new", false),
             ("keep", b"1", false),
         ]);
-        assert_eq!(scan(&root, &base)?, expected);
+        assert_eq!(scan(&root, &base, &Links::new())?, expected);
         Ok(())
     }
 
@@ -649,7 +669,7 @@ mod tests {
             ("target/tracked.txt", b"t", false),
             ("keep.log", b"k", false),
         ]);
-        materialize(&root, &base)?;
+        materialize(&root, &base, &Links::new())?;
         fs::write(root.join("target/build.o"), b"o")?;
         fs::write(root.join("new.log"), b"n")?;
         fs::create_dir(root.join("sub"))?;
@@ -659,7 +679,7 @@ mod tests {
         let mut expected = base.clone();
         expected.insert("sub/.gitignore".to_owned(), file(b"local\n", false));
         expected.insert("sub/kept".to_owned(), file(b"s", false));
-        assert_eq!(scan(&root, &base)?, expected);
+        assert_eq!(scan(&root, &base, &Links::new())?, expected);
         Ok(())
     }
 
@@ -667,9 +687,9 @@ mod tests {
     fn scan_refuses_git_directories() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
         let root = temp.path().join("work");
-        materialize(&root, &tree(&[("a", b"a", false)]))?;
+        materialize(&root, &tree(&[("a", b"a", false)]), &Links::new())?;
         fs::create_dir(root.join(".git"))?;
-        assert!(error_text(scan(&root, &Tree::new())).contains(".git"));
+        assert!(error_text(scan(&root, &Tree::new(), &Links::new())).contains(".git"));
         Ok(())
     }
 
@@ -680,22 +700,24 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let root = temp.path().join("work");
         let base = tree(&[("tool", b"#!/bin/sh\n", false), ("dir/f", b"f", false)]);
-        materialize(&root, &base)?;
+        materialize(&root, &base, &Links::new())?;
         fs::set_permissions(root.join("tool"), fs::Permissions::from_mode(0o755))?;
         assert_eq!(
-            scan(&root, &base)?.get("tool").map(|f| f.executable),
+            scan(&root, &base, &Links::new())?
+                .get("tool")
+                .map(|f| f.executable),
             Some(true)
         );
 
         std::os::unix::fs::symlink("tool", root.join("link"))?;
-        assert!(error_text(scan(&root, &base)).contains("symlink"));
+        assert!(error_text(scan(&root, &base, &Links::new())).contains("symlink"));
         fs::remove_file(root.join("link"))?;
 
         // A tracked path behind an ignored, symlinked directory is still refused.
         fs::write(root.join(".gitignore"), b"dir\n")?;
         fs::remove_dir_all(root.join("dir"))?;
         std::os::unix::fs::symlink(temp.path(), root.join("dir"))?;
-        assert!(error_text(scan(&root, &base)).contains("symlink"));
+        assert!(error_text(scan(&root, &base, &Links::new())).contains("symlink"));
         Ok(())
     }
 
@@ -719,7 +741,7 @@ mod tests {
         // Uncommitted edits do not leak into the snapshot.
         fs::write(repo.join("a.txt"), b"dirty")?;
         fs::write(repo.join("untracked"), b"secret")?;
-        assert_eq!(snapshot(&repo, &commit)?, files);
+        assert_eq!(snapshot(&repo, &commit)?, (files.clone(), Links::new()));
 
         let (borrowed_commit, borrowed) = borrow(&repo, "data/blob.bin")?;
         assert_eq!(borrowed_commit, commit);
@@ -748,17 +770,23 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn snapshot_refuses_symlinks() -> io::Result<()> {
+    fn snapshot_separates_symlinks_and_refuses_unsafe_ones() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
         let repo = temp.path().join("repo");
-        materialize(&repo, &tree(&[("a", b"a", false)]))?;
-        std::os::unix::fs::symlink("a", repo.join("link"))?;
+        let files = tree(&[("a", b"a", false), ("z", b"z", true)]);
+        // Sorts between the files, so blobs must still match their paths.
+        let links = Links::from([("link".to_owned(), "a".to_owned())]);
+        materialize(&repo, &files, &links)?;
         fixture_git(&repo, &["init", "-q"])?;
         fixture_git(&repo, &["add", "-A"])?;
         fixture_git(&repo, &["commit", "-q", "--no-verify", "-m", "fixture"])?;
-        let commit = head(&repo)?;
-        assert!(error_text(snapshot(&repo, &commit)).contains("symlink"));
+        assert_eq!(snapshot(&repo, &head(&repo)?)?, (files, links));
         assert!(error_text(borrow(&repo, "link")).contains("symlink"));
+
+        std::os::unix::fs::symlink("../outside", repo.join("out"))?;
+        fixture_git(&repo, &["add", "-A"])?;
+        fixture_git(&repo, &["commit", "-q", "--no-verify", "-m", "unsafe"])?;
+        assert!(error_text(snapshot(&repo, &head(&repo)?)).contains("leaves the project"));
         Ok(())
     }
 
