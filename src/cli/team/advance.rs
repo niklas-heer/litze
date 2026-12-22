@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 
 use super::{
     Edits, File, Links, REVIEWS, Session, Tree, agent_edits, annotate, apply_edits, check_layout,
-    create_private_dir, files, invalid, load_review, print_edits, save_base, session_root,
+    create_private_dir, files, invalid, links, load_review, print_edits, save_base, session_root,
 };
 
 /// One agent's work, rebased onto the new `HEAD`.
@@ -167,14 +167,14 @@ fn frozen_ancestors(
     let differ: Vec<&str> = frozen
         .result
         .iter()
-        .filter(|(path, edit)| head.get(*path) != edit.as_ref() || links.contains_key(*path))
+        .filter(|(path, edit)| head.get(*path) != edit.as_ref() || links::covers(links, path))
         .map(|(path, _)| path.as_str())
         .collect();
     if !differ.is_empty()
         && (differ.len() == frozen.result.len()
             || differ
                 .iter()
-                .any(|path| head.get(*path) != base.get(*path) || links.contains_key(*path)))
+                .any(|path| head.get(*path) != base.get(*path) || links::covers(links, path)))
     {
         return Err(invalid(format!(
             "--after {review}: HEAD {commit} does not hold the frozen result at {}. Use --after when at least one path matches the review and the rest still match the old base",
@@ -279,10 +279,10 @@ fn rebase(
         let ours = live.get(path).map_or(base.get(path), Option::as_ref);
         let theirs = head.get(path);
         // A symlink isn't a file, but it isn't a deletion either.
-        if links.contains_key(path) {
+        if links::covers(links, path) {
             if ours != ancestor {
                 problems.push(format!(
-                    "{path}: the agent changed or deleted it, HEAD made it a symlink"
+                    "{path}: the agent changed this path, HEAD has a symlink there"
                 ));
             }
             continue;

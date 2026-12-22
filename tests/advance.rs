@@ -913,8 +913,8 @@ fn advance_takes_symlinks_from_head_and_refuses_edits_in_their_place() -> TestRe
     assert_contains(
         &error,
         &[
-            "agent api: notes/plan.md would replace or sit below the tracked symlink notes",
-            "agent ui: extra: the agent changed or deleted it, HEAD made it a symlink",
+            "agent api: notes/plan.md: the agent changed this path, HEAD has a symlink there",
+            "agent ui: extra: the agent changed this path, HEAD has a symlink there",
         ],
     );
     assert!(!last.exists());
@@ -935,11 +935,41 @@ fn a_symlink_at_head_does_not_count_as_a_deletion() -> TestResult {
     let next = f.session("next");
     assert_contains(
         &f.refused(&old, &next, None)?,
-        &["agent api: c.txt", "HEAD made it a symlink"],
+        &["agent api: c.txt", "HEAD has a symlink there"],
     );
     assert_contains(
         &f.refused(&old, &next, Some("gone"))?,
         &["--after gone", "does not hold the frozen result at c.txt"],
     );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_parent_at_head_does_not_undo_a_deletion() -> TestResult {
+    let f = Fixture::new()?;
+    let old = f.start("old", &["api"])?;
+    fs::remove_file(old.join("api/dir/d.txt"))?;
+    f.ok(&["try", path_str(&old)?, "gone", "api"])?;
+    fs::rename(f.repo.join("dir"), f.repo.join("real"))?;
+    std::os::unix::fs::symlink("real", f.repo.join("dir"))?;
+    f.commit("move behind a link")?;
+
+    let next = f.session("next");
+    assert_contains(
+        &f.refused(&old, &next, None)?,
+        &["agent api: dir/d.txt", "HEAD has a symlink there"],
+    );
+    assert_contains(
+        &f.refused(&old, &next, Some("gone"))?,
+        &[
+            "--after gone",
+            "does not hold the frozen result at dir/d.txt",
+        ],
+    );
+    // Restoring the file settles it: the agent no longer changes the path.
+    write(&old.join("api"), "dir/d.txt", "nested\n")?;
+    f.ok(&["advance", path_str(&old)?, path_str(&next)?])?;
+    assert_eq!(read(&next, "api/dir/d.txt")?, "nested\n");
     Ok(())
 }

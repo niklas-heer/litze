@@ -15,7 +15,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::{annotate, invalid};
 
@@ -57,27 +57,46 @@ fn confined(path: &str, target: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// Whether `path` is a link or lies below one.
+pub(super) fn covers(links: &Links, path: &str) -> bool {
+    super::prefixes(path).any(|prefix| links.contains_key(prefix))
+}
+
 /// Creates every link below `root`, whose regular files are in place.
 pub(super) fn create(root: &Path, links: &Links) -> io::Result<()> {
     for (path, target) in links {
-        let link = root.join(path);
-        if let Some(parent) = link.parent() {
-            fs::create_dir_all(parent).map_err(|err| {
-                annotate(&err, &format!("cannot create the directory for {path}"))
-            })?;
+        let link = real_parent(root, path).and_then(|parent| {
+            let link = parent.join(path.rsplit('/').next().unwrap_or(path));
+            symlink(target, &link)
+        });
+        link.map_err(|err| annotate(&err, &format!("cannot create the symlink {path}")))?;
+    }
+    Ok(())
+}
+
+/// The directory for `path`, created one level at a time without following
+/// a link. Where names differ only in case or Unicode form, an earlier link
+/// can answer to the name of this directory and lead out of `root`.
+fn real_parent(root: &Path, path: &str) -> io::Result<PathBuf> {
+    let mut dir = root.to_path_buf();
+    let mut parts = path.split('/').peekable();
+    while let Some(part) = parts.next() {
+        if parts.peek().is_none() {
+            break;
         }
-        symlink(target, &link)
-            .map_err(|err| annotate(&err, &format!("cannot create the symlink {path}")))?;
+        dir.push(part);
+        match fs::create_dir(&dir) {
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                if !fs::symlink_metadata(&dir)?.is_dir() {
+                    return Err(invalid(format!(
+                        "{part} is not a real directory; this file system may confuse it with a similar name"
+                    )));
+                }
+            }
+            result => result?,
+        }
     }
-    // Where names differ only in case, one link can redirect another's parent.
-    let misplaced = changed(root, links)?;
-    if misplaced.is_empty() {
-        return Ok(());
-    }
-    Err(invalid(format!(
-        "this file system can't hold the tracked symlinks {} next to similar names",
-        misplaced.join(", ")
-    )))
+    Ok(dir)
 }
 
 /// The links below `root` that are missing, replaced or point elsewhere.
@@ -192,6 +211,22 @@ mod tests {
                 "{entries:?}: {error:?}"
             );
         }
+    }
+
+    /// macOS can treat `A` and `a` as one name. Git keeps both, so a link
+    /// can stand where another link's parent directory should be.
+    #[cfg(unix)]
+    #[test]
+    fn links_are_never_created_through_another_link() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("session/agent");
+        fs::create_dir_all(&root)?;
+        let aliased = links(&[("a", "."), ("a/a/b", "../.."), ("b/out/evil", "target")]);
+        assert!(create(&root, &aliased).is_err());
+        assert_eq!(fs::read_dir(&root)?.count(), 1);
+        assert_eq!(fs::read_dir(temp.path())?.count(), 1);
+        assert_eq!(fs::read_dir(temp.path().join("session"))?.count(), 1);
+        Ok(())
     }
 
     #[cfg(unix)]
