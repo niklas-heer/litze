@@ -6,11 +6,11 @@ Pick the drafts you want, leave unfinished work out and test them in a
 separate folder. Then apply the exact edits you tested, even if an agent
 has already moved on and broken the build.
 
-Litze works alongside Git. Preview 2 is a native desktop app and CLI for
+Litze works alongside Git. Preview 3 is a native desktop app and CLI for
 Linux x86_64 and Apple Silicon Macs. You need Git. You don’t need Rust.
 
 [Try the browser demo](https://litze.nheer.io/#demo) ·
-[Download preview 2](#download-litze-desktop) ·
+[Download preview 3](#download-litze-desktop) ·
 [Docs](https://litze.nheer.io/docs/) ·
 [Vision](docs/vision.md)
 
@@ -36,14 +36,15 @@ and coming back to it after the agents keep editing.
   `advance` starts a new session from that commit. Litze carries forward
   compatible drafts and flags conflicts.
 - **Keep Git and your agents.** Use Litze Desktop or the CLI. Any coding
-  agent that edits plain folders works as is. Git keeps your history,
-  and Litze never stages or commits for you.
+  agent that edits plain folders works as is. Projects that link
+  `CLAUDE.md` to `AGENTS.md` or share a skills folder work too. Git keeps
+  your history, and Litze never stages or commits for you.
 
 ## Download Litze Desktop
 
-**[Linux x86_64 (.tar.gz)](https://github.com/niklas-heer/litze/releases/download/v0.1.0-preview.2/litze-0.1.0-preview.2-linux-x86_64.tar.gz)** ·
-**[macOS Apple Silicon (.zip)](https://github.com/niklas-heer/litze/releases/download/v0.1.0-preview.2/Litze-0.1.0-preview.2-macos-arm64.zip)** ·
-[Install instructions and checksums](docs/desktop.md#download-preview-2)
+**[Linux x86_64 (.tar.gz)](https://github.com/niklas-heer/litze/releases/download/v0.1.0-preview.3/litze-0.1.0-preview.3-linux-x86_64.tar.gz)** ·
+**[macOS Apple Silicon (.zip)](https://github.com/niklas-heer/litze/releases/download/v0.1.0-preview.3/Litze-0.1.0-preview.3-macos-arm64.zip)** ·
+[Install instructions and checksums](docs/desktop.md#download-preview-3)
 
 Each download contains Litze Desktop and the matching `litze` command.
 Both need Git.
@@ -138,7 +139,7 @@ compatible unfinished and newer drafts. If a draft conflicts with the
 commit, Litze flags it. Point the agents at their new folders. The old
 reviews stay in `../search`.
 
-## Limits in preview 2
+## Limits in preview 3
 
 - Litze makes plain copies from `HEAD`. It doesn’t import existing Git
   worktrees or launch agents for you.

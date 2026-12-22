@@ -46,7 +46,7 @@
     <main id="main">
       <section class="hero wrap" aria-labelledby="hero-title">
         <div class="hero-copy">
-          <p class="eyebrow"><span class="dot"></span>Litze · Preview 2 for Linux &amp; macOS</p>
+          <p class="eyebrow"><span class="dot"></span>Litze · Preview 3 for Linux &amp; macOS</p>
           <h1 id="hero-title">
             Test your agents’ work together.
             <span class="turn">Keep the version that passed.</span>
@@ -60,7 +60,7 @@
             <a class="button" href="#demo"
               >Try the browser demo <span aria-hidden="true">↓</span></a
             >
-            <a class="text-link" href="#desktop">Download preview 2</a>
+            <a class="text-link" href="#desktop">Download preview 3</a>
           </div>
           <p class="cta-note">Desktop app and CLI for Linux &amp; Apple Silicon Macs. Requires Git. No Rust needed.</p>
         </div>
@@ -268,7 +268,6 @@
               <div class="shared" id="shared" aria-labelledby="shared-title">
                 <h4 class="list-title" id="shared-title">
                   <span>Line 5 of <code>src/main.rs</code></span>
-                  <span class="tag">New in preview 2</span>
                 </h4>
                 <div class="line-rows" id="line-rows">
                   <p class="line-row"><code>const VIEW: panel::View = panel::View { <mark class="tok c-api">limit: 2</mark>, <mark class="tok c-ui">icon: true</mark> };</code></p>
@@ -310,7 +309,7 @@
               <h3>Run it yourself</h3>
               <p>
                 <a href="/docs/agents/#try-it-in-a-temporary-project">Run the example in two temporary repositories</a>
-                or <a href="#desktop">download preview 2</a>
+                or <a href="#desktop">download preview 3</a>
                 and try these commands in your project. Run the commands at your project’s Git root.
                 Let agents save their edits before capture. Review the diff before applying. Read
                 <a href="/docs/agents/">working with agents</a> for what each
@@ -334,7 +333,7 @@ litze diff ../search first
 
       <section class="desktop wrap" id="desktop" aria-labelledby="desktop-title">
         <div class="section-head">
-          <p class="eyebrow"><span class="dot"></span>Litze Desktop · Preview 2</p>
+          <p class="eyebrow"><span class="dot"></span>Litze Desktop · Preview 3</p>
           <h2 id="desktop-title">See every agent and every review in one window</h2>
           <p class="section-lede">
             Open Litze Desktop in the morning to see which agent touched
@@ -345,24 +344,24 @@ litze diff ../search first
         </div>
         <div class="downloads" role="group" aria-labelledby="downloads-title">
           <div class="downloads-head">
-            <h3 id="downloads-title">Download preview 2</h3>
+            <h3 id="downloads-title">Download preview 3</h3>
             <p>Each download includes Litze Desktop and the <code>litze</code> command line. Both need Git. You don’t need Rust.</p>
           </div>
           <ul class="download-list">
             <li class="download">
               <p class="platform"><b>Linux</b><span>x86_64 · glibc 2.35 or newer · Vulkan</span></p>
-              <a class="button" href="https://github.com/niklas-heer/litze/releases/download/v0.1.0-preview.2/litze-0.1.0-preview.2-linux-x86_64.tar.gz"
-                aria-label="Download Litze preview 2 for Linux x86_64 (.tar.gz)">Download <span class="ext">.tar.gz</span></a>
+              <a class="button" href="https://github.com/niklas-heer/litze/releases/download/v0.1.0-preview.3/litze-0.1.0-preview.3-linux-x86_64.tar.gz"
+                aria-label="Download Litze preview 3 for Linux x86_64 (.tar.gz)">Download <span class="ext">.tar.gz</span></a>
               <p class="download-req">Also needs fontconfig and xkbcommon. Under X11 it needs libxkbcommon-x11 too.</p>
             </li>
             <li class="download">
               <p class="platform"><b>macOS</b><span>Apple Silicon · macOS 14 or newer</span></p>
-              <a class="button" href="https://github.com/niklas-heer/litze/releases/download/v0.1.0-preview.2/Litze-0.1.0-preview.2-macos-arm64.zip"
-                aria-label="Download Litze preview 2 for macOS on Apple Silicon (.zip)">Download <span class="ext">.zip</span></a>
+              <a class="button" href="https://github.com/niklas-heer/litze/releases/download/v0.1.0-preview.3/Litze-0.1.0-preview.3-macos-arm64.zip"
+                aria-label="Download Litze preview 3 for macOS on Apple Silicon (.zip)">Download <span class="ext">.zip</span></a>
               <p class="download-note">This build has an ad hoc signature and Apple hasn’t notarized it. macOS may block it on first launch.</p>
             </li>
           </ul>
-          <a class="text-link" href="/docs/desktop/#download-preview-2">Install instructions and checksums <span aria-hidden="true">→</span></a>
+          <a class="text-link" href="/docs/desktop/#download-preview-3">Install instructions and checksums <span aria-hidden="true">→</span></a>
         </div>
         <figure>
           <a href="/desktop.png" aria-label="Open the full-size Litze Desktop screenshot">
@@ -379,20 +378,21 @@ litze diff ../search first
       <section id="today" class="today wrap" aria-labelledby="today-title">
         <div class="section-head">
           <p class="eyebrow"><span class="dot"></span>Status</p>
-          <h2 id="today-title">Limits in preview 2, and where Litze is headed</h2>
+          <h2 id="today-title">Limits in preview 3, and where Litze is headed</h2>
           <p class="section-lede">
-            <a href="/docs/release/">Litze v0.1.0-preview.2</a> includes the
+            <a href="/docs/release/">Litze v0.1.0-preview.3</a> includes the
             desktop app, the command line and the Rust library behind them.
             Start with a small Git project you trust.
           </p>
         </div>
         <div class="columns">
           <article class="col now">
-            <h3>Preview 2 today</h3>
+            <h3>Preview 3 today</h3>
             <ul>
               <li><b>Plain copies.</b> Each agent gets a plain copy of <code>HEAD</code>. Litze doesn’t import existing Git worktrees or launch agents for you.</li>
               <li><b>Small, trusted projects.</b> Each agent and each review is a full copy of the project.</li>
               <li><b>Short pauses.</b> Pause the selected agents while <code>try</code> copies their files. Pause all agents for <code>advance</code> and point them at their new folders.</li>
+              <li><b>Fixed links.</b> Symlinks committed in Git work, such as <code>CLAUDE.md</code> pointing to <code>AGENTS.md</code>. Agents can’t change the links during a session.</li>
               <li><b>Your build, your tests.</b> You run them in the review folder. <code>apply</code> checks <code>HEAD</code> and the affected files before it writes. <code>recover</code> finishes an interrupted apply.</li>
               <li><b>Conflicts you decide.</b> Litze combines independent edits on one line and keeps identical edits once. Different replacements for the same value stop for your decision.</li>
               <li><b>Git keeps your history.</b> You decide what to stage and commit.</li>
@@ -423,7 +423,7 @@ litze diff ../search first
           <li><a href="/docs/desktop/"><b>Litze Desktop</b><span>Install, start a session and review drafts.</span></a></li>
           <li><a href="/docs/cli/"><b>CLI reference</b><span>JSON commands, checks and errors.</span></a></li>
           <li><a href="/docs/vision/"><b>Vision</b><span>The design we are working toward.</span></a></li>
-          <li><a href="/docs/release/"><b>Developer preview 2</b><span>Release notes, source builds and the example.</span></a></li>
+          <li><a href="/docs/release/"><b>Developer preview 3</b><span>Release notes, source builds and the example.</span></a></li>
           <li><a href="https://github.com/niklas-heer/litze"><b>GitHub <span aria-hidden="true">↗</span></b><span>Source, examples and issues.</span></a></li>
         </ul>
       </section>

@@ -863,14 +863,6 @@ nav a:hover {
   letter-spacing: 0;
   color: var(--ink);
 }
-.tag {
-  padding: 3px 8px;
-  border: 1px solid var(--rule);
-  border-radius: 999px;
-  font-size: 11px;
-  letter-spacing: 0.02em;
-  text-transform: none;
-}
 .line-rows {
   display: grid;
   gap: 6px;

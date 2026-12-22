@@ -12,7 +12,7 @@ Run from the Litze repository with the GitHub CLI. Replace the tag for
 a later preview.
 
 ```sh
-gh workflow run desktop-packages.yml --ref main -f tag=v0.1.0-preview.2
+gh workflow run desktop-packages.yml --ref main -f tag=v0.1.0-preview.3
 ```
 
 Each job extracts the archive into a path with spaces. It checks both
@@ -28,7 +28,7 @@ Use the numeric run ID from the workflow URL. The snippet uses `sha256sum`
 on Linux and `shasum -a 256` on macOS.
 
 ```sh
-tag=v0.1.0-preview.2
+tag=v0.1.0-preview.3
 if command -v sha256sum >/dev/null; then sha256=(sha256sum); else sha256=(shasum -a 256); fi
 out=$(mktemp -d)
 gh run download "$RUN_ID" --dir "$out"

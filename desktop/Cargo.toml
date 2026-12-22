@@ -1,6 +1,6 @@
 [package]
 name = "litze-desktop"
-version = "0.1.0-preview.2"
+version = "0.1.0-preview.3"
 description = "Review parallel agent work in a native Litze window"
 edition = "2024"
 publish = false

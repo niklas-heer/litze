@@ -4,7 +4,7 @@ Open the search panel and API together. Leave the shortcuts agent alone.
 When the API changes again, you can still see the exact version you tried
 and bring it back to your checkout.
 
-## Download preview 2
+## Download preview 3
 
 Choose your platform. Each archive contains Litze Desktop and the matching
 `litze` command. You need Git and a graphical desktop. You can start a
@@ -12,10 +12,10 @@ session without installing Rust.
 
 | Download | Requirements |
 | --- | --- |
-| [Linux x86_64 (.tar.gz)](https://github.com/niklas-heer/litze/releases/download/v0.1.0-preview.2/litze-0.1.0-preview.2-linux-x86_64.tar.gz) | glibc 2.35 or newer, Vulkan, fontconfig, xkbcommon and a Wayland or X11 desktop. X11 also needs libxkbcommon-x11 |
-| [macOS Apple Silicon (.zip)](https://github.com/niklas-heer/litze/releases/download/v0.1.0-preview.2/Litze-0.1.0-preview.2-macos-arm64.zip) | macOS 14 or newer on an Apple Silicon Mac |
+| [Linux x86_64 (.tar.gz)](https://github.com/niklas-heer/litze/releases/download/v0.1.0-preview.3/litze-0.1.0-preview.3-linux-x86_64.tar.gz) | glibc 2.35 or newer, Vulkan, fontconfig, xkbcommon and a Wayland or X11 desktop. X11 also needs libxkbcommon-x11 |
+| [macOS Apple Silicon (.zip)](https://github.com/niklas-heer/litze/releases/download/v0.1.0-preview.3/Litze-0.1.0-preview.3-macos-arm64.zip) | macOS 14 or newer on an Apple Silicon Mac |
 
-Download [SHA256SUMS](https://github.com/niklas-heer/litze/releases/download/v0.1.0-preview.2/SHA256SUMS)
+Download [SHA256SUMS](https://github.com/niklas-heer/litze/releases/download/v0.1.0-preview.3/SHA256SUMS)
 to the same folder as your archive. Run the commands for your platform
 from that folder. Stop if the checksum fails.
 
@@ -27,14 +27,14 @@ X11 it also needs libxkbcommon-x11. On Debian and Ubuntu, install
 `libxkbcommon-x11-0`. Most desktop installations include them.
 
 ```sh
-grep ' litze-0.1.0-preview.2-linux-x86_64.tar.gz$' SHA256SUMS | sha256sum -c -
+grep ' litze-0.1.0-preview.3-linux-x86_64.tar.gz$' SHA256SUMS | sha256sum -c -
 ```
 
 Extract the archive in a directory that doesn’t already contain a
 `Litze` folder. Put the entire folder where you want to keep it.
 
 ```sh
-tar -xzf litze-0.1.0-preview.2-linux-x86_64.tar.gz
+tar -xzf litze-0.1.0-preview.3-linux-x86_64.tar.gz
 cd Litze
 ./litze --version
 ./litze-desktop
@@ -53,7 +53,7 @@ open an app from an unknown developer. You can also
 [build from source](#run-the-three-agent-demo).
 
 ```sh
-grep ' Litze-0.1.0-preview.2-macos-arm64.zip$' SHA256SUMS | shasum -a 256 -c -
+grep ' Litze-0.1.0-preview.3-macos-arm64.zip$' SHA256SUMS | shasum -a 256 -c -
 ```
 
 Double-click the ZIP in Finder, drag **Litze.app** to **Applications**
@@ -70,7 +70,7 @@ Choose **New session** to [use your own project](#use-your-own-project).
 Keep the two executables together. To run the commands in the
 [agent guide](agents.md), put the Linux `Litze` folder or
 `/Applications/Litze.app/Contents/MacOS` on your PATH.
-Check that `litze --version` prints `litze 0.1.0-preview.2`.
+Check that `litze --version` prints `litze 0.1.0-preview.3`.
 If you previously set `LITZE_BIN` for development, unset it before launch
 so Desktop uses its bundled CLI.
 
@@ -85,7 +85,7 @@ The app needs a graphical desktop. The first build also downloads and
 compiles Rune and its graphics dependencies.
 
 ```sh
-git clone --branch v0.1.0-preview.2 https://github.com/niklas-heer/litze.git
+git clone --branch v0.1.0-preview.3 https://github.com/niklas-heer/litze.git
 cd litze
 mise run desktop-demo
 ```

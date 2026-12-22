@@ -56,8 +56,8 @@ the same user. Run only agents you trust.
 ### Projects with symlinks
 
 Many projects link `CLAUDE.md` to `AGENTS.md` or share a skills folder
-between coding tools. Preview 2 can’t start a session in a project that
-tracks symlinks in Git. Builds from `main` can.
+between coding tools. Litze supports links that are committed in Git.
+You need preview 3 or newer.
 
 Each agent and review gets the same links. If an agent edits `CLAUDE.md`,
 the change shows up under `AGENTS.md`. The links themselves stay fixed
@@ -123,8 +123,8 @@ Plain `litze diff` prints a Git patch. Litze computes the text ranges
 from the file contents, so Git may group changes differently.
 With `--edits`, Litze quotes
 whitespace and line breaks and shortens long replacements. If someone
-rewrote most of a line, builds from `main` show one replacement and skip
-the few letters that happen to match. With `--json`, you get every exact
+rewrote most of a line, Litze shows one replacement and skips the few
+letters that happen to match. With `--json`, you get every exact
 edit with its complete text. The version 1
 document identifies the base commit and the source. A review has a name
 and identity. A live draft has an agent name, revision and work identity.
@@ -265,8 +265,7 @@ it won’t rewrite one you already saved.
 
 ## Keep working after a commit
 
-Preview 2 added `advance` and `recover`. Use one build of Litze
-throughout a session.
+Use one build of Litze throughout a session.
 
 Suppose you commit the panel and API while the API agent starts adding
 pagination. The shortcuts agent still has half a change. Pause all three

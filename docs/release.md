@@ -1,13 +1,13 @@
-# Litze developer preview 2
+# Litze developer preview 3
 
 Try the search API and results panel together while a third agent works
 on keyboard shortcuts. Even if both agents edit the same line, Litze can
 combine independent changes. Save that version as a review, run it and
 bring it back to Git while the agents keep working.
 
-[Litze v0.1.0-preview.2](https://github.com/niklas-heer/litze/releases/tag/v0.1.0-preview.2)
+[Litze v0.1.0-preview.3](https://github.com/niklas-heer/litze/releases/tag/v0.1.0-preview.3)
 is for **small, trusted Git projects on Linux and macOS**.
-[Download Litze Desktop and the matching CLI](desktop.md#download-preview-2)
+[Download Litze Desktop and the matching CLI](desktop.md#download-preview-3)
 for Linux x86_64 or Apple Silicon Macs. You need Git. The macOS package
 has an ad hoc signature and Apple hasn’t notarized it.
 
@@ -15,36 +15,23 @@ The [source checkout](#install-from-source) includes the Rust library,
 the CLI, the desktop app and the runnable examples. It pins Rust 1.100.1
 in [rust-toolchain.toml](../rust-toolchain.toml).
 
-## What changed since preview 1
+## What changed since preview 2
 
-- [Litze Desktop](desktop.md) shows which agents touched each file.
-  Pick their drafts, inspect a saved review and confirm exactly which
-  version to apply.
-- [Text diffs](agents.md#see-the-exact-text-that-changed) show individual
-  replacements inside a line. If two agents change the same setting
-  differently, [Litze stops](agents.md#combine-edits-on-the-same-line)
-  and leaves both drafts intact.
-- After you commit a review, [advance](agents.md#keep-working-after-a-commit)
-  carries unfinished drafts into a new session based on that commit.
-- If an apply stops partway through, [recover](agents.md#finish-an-interrupted-apply)
-  can finish the saved review. It stops if a file matches neither the
-  original nor the reviewed version.
+- You can start a session in a project that [commits symlinks](agents.md#projects-with-symlinks).
+  Many projects link `CLAUDE.md` to `AGENTS.md` or share a skills folder
+  between coding tools. Preview 2 refused to start in them. An edit made
+  through a link shows up under the file it points to.
+- [`litze diff --edits`](agents.md#see-the-exact-text-that-changed) shows
+  a rewritten line as one replacement. Preview 2 split it around letters
+  that happened to match. A single changed letter still shows on its own.
 
-**Upgrading from preview 1?** Save important drafts in Git first. Keep
-the old build to finish existing sessions and start a fresh session with
-preview 2. Preview 2 can read sessions and reviews saved by preview 1
-in format 2. Reviews that combine distinct text edits use format 3,
-which preview 1 can’t read.
+**Upgrading from preview 2?** Save important drafts in Git first. Finish
+existing sessions with the build that started them and use preview 3 for
+new ones. Preview 3 can read preview 2 sessions. Preview 2 can’t open a
+session from a project with symlinks.
 
-## On main since preview 2
-
-These changes aren’t in the preview 2 downloads yet. To try them, build
-the CLI from the `main` branch.
-
-- Start a session in a project that [tracks symlinks](agents.md#projects-with-symlinks),
-  such as `CLAUDE.md` pointing to `AGENTS.md`. These sessions use a new
-  format that preview 2 can’t open. Other sessions keep the old format.
-- `litze diff --edits` shows a rewritten line as one replacement.
+[Preview 2](https://github.com/niklas-heer/litze/releases/tag/v0.1.0-preview.2)
+added the desktop app, merging within a line, `advance` and `recover`.
 
 ## Install from source
 
@@ -52,13 +39,13 @@ Clone the release into a new directory. With rustup, Cargo uses the
 pinned toolchain inside the checkout.
 
 ```sh
-git clone --branch v0.1.0-preview.2 https://github.com/niklas-heer/litze.git
+git clone --branch v0.1.0-preview.3 https://github.com/niklas-heer/litze.git
 cd litze
 cargo install --locked --path .
 litze --version
 ```
 
-Expect `litze 0.1.0-preview.2`. If your shell can’t find the command,
+Expect `litze 0.1.0-preview.3`. If your shell can’t find the command,
 put Cargo’s bin directory on your PATH. You can also try the
 [example without installing](agents.md#try-it-in-a-temporary-project).
 
@@ -83,7 +70,7 @@ It removes the demo projects on exit.
 
 ## Try the desktop app
 
-Open the [downloaded app](desktop.md#download-preview-2) to start your own session.
+Open the [downloaded app](desktop.md#download-preview-3) to start your own session.
 To try the search example, use [mise](https://mise.jdx.dev/) and a graphical
 desktop. Run this from the source checkout. If mise asks for trust, review
 [mise.toml](../mise.toml) before approving it.
@@ -114,7 +101,7 @@ To use the library in a Rust project, add this entry to its Cargo
 manifest under `[dependencies]`.
 
 ```toml
-litze = { git = "https://github.com/niklas-heer/litze.git", tag = "v0.1.0-preview.2" }
+litze = { git = "https://github.com/niklas-heer/litze.git", tag = "v0.1.0-preview.3" }
 ```
 
 ## Other experiments in the repository
