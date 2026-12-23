@@ -41,6 +41,7 @@ mod diff;
 mod files;
 mod identity;
 mod links;
+mod places;
 mod report;
 mod status;
 
@@ -50,8 +51,8 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use litze::{
-    BlobId, Candidate, CandidateId, Change, ComposeError, Conflict, Edit, RevisionId, Snapshot,
-    TreeId, compose_text, replay_text,
+    BlobId, Candidate, CandidateId, Change, ComposeError, Conflict, ConflictKind, Edit, RevisionId,
+    Snapshot, TreeId, compose_text, replay_text,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -100,6 +101,7 @@ usage:
   litze try SESSION REVIEW AGENT... [--from REPO SOURCE DEST]...
   litze diff SESSION REVIEW [--edits | --json] [--identity ID]
   litze diff SESSION --agent NAME [--edits | --json]
+  litze diff [--edits | --json]        inside an agent or review directory
   litze apply SESSION REVIEW [--identity ID]
   litze recover SESSION REVIEW [--identity ID]";
 
@@ -110,7 +112,13 @@ usage:
 /// Returns an error with an actionable message for any invalid input,
 /// conflict, damaged metadata or failed file operation.
 pub fn run(args: &[String]) -> io::Result<()> {
-    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut words: Vec<&str> = args.iter().map(String::as_str).collect();
+    // An agent only knows its own directory, so find the session from there.
+    let here;
+    if let ["diff"] | ["diff", "--edits" | "--json"] = words.as_slice() {
+        here = diff::locate(&std::env::current_dir()?)?;
+        words.splice(1..1, here.iter().map(String::as_str));
+    }
     // Serialize writers with readers to keep a scan from seeing half a review.
     let _guard = match words.as_slice() {
         ["status", "--json"] => return Err(invalid(USAGE)),
@@ -255,7 +263,34 @@ fn start(session: &Path, agents: &[&str]) -> io::Result<()> {
         println!("agent {agent}: {}", root.join(agent).display());
     }
     println!("reviews: {}", root.join(REVIEWS).display());
+    print_advice(&root, &tree);
     Ok(())
+}
+
+/// What to tell the agents, and how to let mise read its files in the copies.
+fn print_advice(root: &Path, tree: &Tree) {
+    println!(
+        "Tell each agent to edit only its own directory. There is no Git repository in it, so nothing to commit. `litze diff` there shows the agent its own changes."
+    );
+    let mise = |path: &&String| {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        matches!(name, "mise.toml" | ".mise.toml") || path.ends_with("mise/config.toml")
+    };
+    if let Some(path) = tree.keys().find(mise) {
+        println!(
+            "This project has a {path}. mise ignores or refuses it in a new directory until you trust it. If you trust this project, cover the whole session with:\n  mise settings add trusted_config_paths {}",
+            shell_quote(&root.display().to_string())
+        );
+    }
+}
+
+/// `text` as one word for a POSIX shell.
+fn shell_quote(text: &str) -> String {
+    let plain = |c: char| c.is_alphanumeric() || "/._-+@%:,=".contains(c);
+    if !text.is_empty() && text.chars().all(plain) {
+        return text.to_string();
+    }
+    format!("'{}'", text.replace('\'', "'\\''"))
 }
 
 fn populate(
@@ -391,6 +426,18 @@ fn try_review(session: &Path, review: &str, rest: &[&str]) -> io::Result<()> {
     }
     for path in saved.combined_paths() {
         println!("combined text edits in {path}");
+        let drafts: Vec<places::Draft<'_>> = inputs
+            .agents
+            .iter()
+            .filter_map(|(name, edits)| {
+                let file = edits.get(path)?.as_ref()?;
+                Some((name.as_str(), file.bytes.as_slice()))
+            })
+            .collect();
+        let old = base.get(path).map_or(&[][..], |file| file.bytes.as_slice());
+        for line in places::settled(old, &drafts) {
+            println!("  {line}");
+        }
     }
     println!("{} changed path(s):", composed.result.len());
     print_edits(&base, &composed.result);
@@ -657,7 +704,7 @@ fn compose_inputs(base: &Tree, snapshot: &Snapshot, inputs: &Inputs) -> io::Resu
     let (changes, revisions, borrowed) = changes_of(snapshot, inputs)?;
     let candidate = match compose_text(snapshot, &changes) {
         Ok(candidate) => candidate,
-        Err(ComposeError::Conflicts(conflicts)) => return Err(conflict_error(&conflicts)),
+        Err(ComposeError::Conflicts(conflicts)) => return Err(conflict_error(base, &conflicts)),
         Err(err) => return Err(invalid(format!("cannot compose: {err}"))),
     };
     finish_composed(&candidate, base, inputs, revisions, &borrowed)
@@ -740,7 +787,7 @@ fn finish_composed(
     })
 }
 
-fn conflict_error(conflicts: &[Conflict]) -> io::Error {
+fn conflict_error(base: &Tree, conflicts: &[Conflict]) -> io::Error {
     let mut message = String::from(
         "the selected work conflicts, so no review was created. Litze never picks a side:",
     );
@@ -764,9 +811,27 @@ fn conflict_error(conflicts: &[Conflict]) -> io::Error {
             names.join(", ")
         );
         message.push_str(&line);
+        if conflict.kind != ConflictKind::EditEdit {
+            continue;
+        }
+        let drafts: Vec<places::Draft<'_>> = conflict
+            .sides
+            .iter()
+            .filter_map(|(name, edit)| match edit {
+                Edit::Write(blob) => Some((name.as_str(), blob.as_ref())),
+                Edit::Delete => None,
+            })
+            .collect();
+        let old = base
+            .get(&conflict.path)
+            .map_or(&[][..], |file| file.bytes.as_slice());
+        for place in places::conflicts(old, &drafts) {
+            message.push_str("\n    ");
+            message.push_str(&place);
+        }
     }
     message.push_str(
-        "\nInspect each draft with `litze diff SESSION --agent NAME --edits`. Settle it in one agent's workspace or select agents that do not overlap, then run try again.",
+        "\nInspect a draft with `litze diff SESSION --agent NAME --edits`. To settle a place, give both drafts the same text there. If both only add lines, it's enough to copy one draft's lines into the other, right before the lines it added itself. You can also leave an agent out. Then run try again.",
     );
     invalid(message)
 }

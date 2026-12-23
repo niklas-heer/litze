@@ -1343,3 +1343,116 @@ fn session_format_protects_links_and_keeps_plain_sessions_unchanged() -> TestRes
     assert!(error.contains("identity"), "{error}");
     Ok(())
 }
+
+#[test]
+fn one_draft_can_settle_two_additions_at_the_same_place() -> TestResult {
+    let f = Fixture::new()?;
+    f.start(&["api", "ui"])?;
+    write(&f.agent("api"), "a.txt", "one\ntwo\nthree\napi\napi\n")?;
+    write(&f.agent("ui"), "a.txt", "one\ntwo\nthree\nui\n")?;
+    let err = f.fails(&f.repo, &["try", f.sess(), "first", "api", "ui"])?;
+    assert!(
+        err.contains(
+            "edit/edit on a.txt: api, ui\n    at the end of the starting version: api has lines 4-5, ui has line 4\n"
+        ),
+        "{err}"
+    );
+
+    // The ui draft takes the api lines, right before its own.
+    let both = "one\ntwo\nthree\napi\napi\nui\n";
+    write(&f.agent("ui"), "a.txt", both)?;
+    let report = f.try_review("first", &["api", "ui"])?;
+    assert!(
+        report.contains(
+            "combined text edits in a.txt\n  ui already has what api adds there (lines 4-6), so it counts once\n"
+        ),
+        "{report}"
+    );
+    assert_eq!(read(&f.session, "reviews/first/a.txt")?, both);
+    f.ok(&f.repo, &["apply", f.sess(), "first"])?;
+    assert_eq!(read(&f.repo, "a.txt")?, both);
+    Ok(())
+}
+
+#[test]
+fn diff_inside_a_copy_needs_no_names() -> TestResult {
+    let f = Fixture::new()?;
+    f.start(&["api", "ui"])?;
+    write(&f.agent("api"), "dir/d.txt", "changed\n")?;
+    f.try_review("first", &["api"])?;
+    write(&f.agent("api"), "a.txt", "one\n")?;
+    for flags in [&[][..], &["--edits"], &["--json"]] {
+        let args = |rest: &[&'static str]| [&["diff"], rest, flags].concat();
+        let named = [&["diff", f.sess(), "--agent", "api"][..], flags].concat();
+        assert_eq!(
+            f.ok(&f.agent("api").join("dir"), &args(&[]))?,
+            f.ok(&f.repo, &named)?
+        );
+        let named = [&["diff", f.sess(), "first"][..], flags].concat();
+        assert_eq!(
+            f.ok(&f.session.join("reviews/first/dir"), &args(&[]))?,
+            f.ok(&f.repo, &named)?
+        );
+    }
+    for dir in [f.repo.clone(), f.session.clone(), f.session.join("reviews")] {
+        let err = f.fails(&dir, &["diff"])?;
+        assert!(err.contains("not inside an agent or review"), "{err}");
+    }
+    Ok(())
+}
+
+#[test]
+fn diff_never_guesses_the_copy_it_is_in() -> TestResult {
+    let f = Fixture::new()?;
+    f.start(&["api"])?;
+    // Another session inside an agent's copy stands for itself.
+    let nested = f.agent("api").join("nested");
+    let nested = nested.to_str().ok_or("path")?;
+    fs::create_dir_all(Path::new(nested).join(".litze"))?;
+    fs::copy(
+        f.session.join(".litze/session.json"),
+        Path::new(nested).join(".litze/session.json"),
+    )?;
+    let err = f.fails(Path::new(nested), &["diff"])?;
+    assert!(err.contains("not inside an agent or review"), "{err}");
+    fs::remove_dir_all(nested)?;
+
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let odd = std::ffi::OsStr::from_bytes(b"\xff");
+        // Inside the api copy it's still api, whose files must be UTF-8.
+        // Next to it, it's no agent.
+        let inside = f.agent("api").join(odd);
+        fs::create_dir(&inside)?;
+        let err = f.fails(&inside, &["diff"])?;
+        assert!(err.contains("is not a UTF-8 path"), "{err}");
+        fs::remove_dir(&inside)?;
+        let beside = f.session.join(odd).join("api");
+        fs::create_dir_all(&beside)?;
+        let err = f.fails(&beside, &["diff"])?;
+        assert!(err.contains("not inside an agent or review"), "{err}");
+    }
+    Ok(())
+}
+
+#[test]
+fn start_says_what_agents_need_to_know() -> TestResult {
+    let f = Fixture::new()?;
+    let out = f.start(&["api"])?;
+    assert!(out.contains("`litze diff` there"), "{out}");
+    assert!(!out.contains("mise"), "{out}");
+    write(&f.repo, "mise.toml", "[tools]\n")?;
+    f.commit(&f.repo, "tools")?;
+    let parent = f.root.join("it's here");
+    fs::create_dir(&parent)?;
+    let next = parent.join("next");
+    let next = next.to_str().ok_or("path")?;
+    let out = f.ok(&f.repo, &["advance", f.sess(), next])?;
+    assert!(
+        out.contains("mise settings add trusted_config_paths '/")
+            && out.contains("it'\\''s here/next'"),
+        "{out}"
+    );
+    Ok(())
+}

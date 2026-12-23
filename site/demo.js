@@ -118,7 +118,8 @@
   function conflictText() {
     return (
       "the selected work conflicts, so no review was created. Litze never picks a side:\n" +
-      "  edit/edit on " + LINE.path + ": api, ui"
+      "  edit/edit on " + LINE.path + ": api, ui\n" +
+      "    line 5 of the starting version: api has line 5, ui has line 5"
     );
   }
 

@@ -710,7 +710,14 @@ fn shared_frozen_result_keeps_each_agents_later_draft() -> TestResult {
     // changed x, differently. a2's frozen y already matches HEAD.
     let s2 = f.session("s2");
     let err = f.refused(&s1, &s2, None)?;
-    assert_contains(&err, &["agent a1: cfg.txt", "nothing was created"]);
+    assert_contains(
+        &err,
+        &[
+            "agent a1: cfg.txt",
+            "line 1 of the starting version: the agent has line 1, HEAD has line 1",
+            "nothing was created",
+        ],
+    );
     assert!(!err.contains("agent a2"), "{err}");
 
     let out = f.advance(&s1, &s2, Some("r1"))?;
@@ -867,6 +874,57 @@ fn independent_head_changes_combine_with_live_text() -> TestResult {
     assert_contains(
         &err,
         &["agent a1: a.txt: the agent and HEAD both changed it"],
+    );
+    Ok(())
+}
+
+#[test]
+fn advance_says_where_one_side_already_had_the_others_lines() -> TestResult {
+    let f = Fixture::new()?;
+    let s1 = f.start("s1", &["a1", "a2", "a3"])?;
+    let added = |name: &str, lines: &str| {
+        write(
+            &s1.join(name),
+            "a.txt",
+            &format!("one\ntwo\nthree\n{lines}"),
+        )
+    };
+    added("a1", "head\nmine\n")?;
+    added("a2", "he\n")?;
+    added("a3", "mine\nhead\n")?;
+    write(&f.repo, "a.txt", "one\ntwo\nthree\nhead\n")?;
+    f.commit("upstream")?;
+
+    // Another line, or lines before the one at HEAD, stay a conflict.
+    let err = f.refused(&s1, &f.session("s2"), None)?;
+    assert_contains(&err, &["agent a2: a.txt: ", "agent a3: a.txt: "]);
+    assert!(!err.contains("agent a1"), "{err}");
+
+    added("a2", "")?;
+    added("a3", "head\n")?;
+    let s2 = f.session("s2");
+    let out = f.advance(&s1, &s2, None)?;
+    assert_contains(
+        &out,
+        &["  a.txt: the agent already has what HEAD adds there (lines 4-5), so it counts once\n"],
+    );
+    assert_eq!(
+        read(&s2.join("a1"), "a.txt")?,
+        "one\ntwo\nthree\nhead\nmine\n"
+    );
+    assert_eq!(read(&s2.join("a3"), "a.txt")?, "one\ntwo\nthree\nhead\n");
+
+    // The other way round nothing is left to carry, but it's still said.
+    write(&f.repo, "a.txt", "one\ntwo\nthree\nhead\nmine\nmore\n")?;
+    f.commit("upstream again")?;
+    let s3 = f.session("s3");
+    let out = f.advance(&s1, &s3, None)?;
+    assert_contains(
+        &out,
+        &[
+            "agent a1: 0 carried path(s)",
+            "  a.txt: HEAD already has what the agent adds there (lines 4-6), so it counts once\n",
+        ],
     );
     Ok(())
 }

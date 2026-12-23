@@ -29,7 +29,8 @@ use std::path::{Path, PathBuf};
 
 use super::{
     Edits, File, Links, REVIEWS, Session, Tree, agent_edits, annotate, apply_edits, check_layout,
-    create_private_dir, files, invalid, links, load_review, print_edits, save_base, session_root,
+    create_private_dir, files, invalid, links, load_review, places, print_edits, save_base,
+    session_root,
 };
 
 /// One agent's work, rebased onto the new `HEAD`.
@@ -39,6 +40,8 @@ struct Plan<'a> {
     delta: Edits,
     /// Paths whose live text joined independent changes at `HEAD`.
     combined: Vec<String>,
+    /// Places where one side already had the other's added lines.
+    settled: Vec<String>,
 }
 
 /// Runs `litze advance SESSION NEXT [--after REVIEW]` from the repository
@@ -237,10 +240,11 @@ fn plan<'a>(
             }
         };
         match rebase(base, head, links, &live, frozen) {
-            Ok((delta, combined)) => plans.push(Plan {
+            Ok(rebased) => plans.push(Plan {
                 agent,
-                delta,
-                combined,
+                delta: rebased.delta,
+                combined: rebased.combined,
+                settled: rebased.settled,
             }),
             Err(reasons) => problems.extend(
                 reasons
@@ -258,17 +262,24 @@ fn plan<'a>(
     )))
 }
 
-/// One agent's edits against `head` and the paths whose text was combined,
-/// or a line per problem.
+/// What [`rebase`] found for one agent; see the same fields of [`Plan`].
+struct Rebased {
+    delta: Edits,
+    combined: Vec<String>,
+    settled: Vec<String>,
+}
+
+/// One agent's edits against `head`, or a line per problem.
 fn rebase(
     base: &Tree,
     head: &Tree,
     links: &Links,
     live: &Edits,
     frozen: &Edits,
-) -> Result<(Edits, Vec<String>), Vec<String>> {
+) -> Result<Rebased, Vec<String>> {
     let mut merged = Edits::new();
     let mut combined = Vec::new();
+    let mut settled = Vec::new();
     let mut problems = Vec::new();
     for path in live
         .keys()
@@ -292,6 +303,13 @@ fn rebase(
                 merged.insert(path.clone(), state);
             }
             Ok(Merged::Combined(file)) => {
+                if let (Some(old), Some(ours), Some(theirs)) = (ancestor, ours, theirs) {
+                    let drafts: [places::Draft<'_>; 2] =
+                        [("the agent", &ours.bytes), ("HEAD", &theirs.bytes)];
+                    for line in places::settled(&old.bytes, &drafts) {
+                        settled.push(format!("{path}: {line}"));
+                    }
+                }
                 combined.push(path.clone());
                 merged.insert(path.clone(), Some(file));
             }
@@ -305,12 +323,20 @@ fn rebase(
     // A combination that only reproduced HEAD carries nothing.
     combined.retain(|path| merged.contains_key(path));
     if merged.is_empty() {
-        return Ok((merged, combined));
+        return Ok(Rebased {
+            delta: merged,
+            combined,
+            settled,
+        });
     }
     let tree = apply_edits(head, &merged);
     check_layout(head, &tree, links).map_err(|err| vec![err.to_string()])?;
     let delta = agent_edits(head, &tree).map_err(|err| vec![err.to_string()])?;
-    Ok((delta, combined))
+    Ok(Rebased {
+        delta,
+        combined,
+        settled,
+    })
 }
 
 /// How [`merge`] settled one path.
@@ -329,7 +355,7 @@ fn merge(
     ancestor: Option<&File>,
     ours: Option<&File>,
     theirs: Option<&File>,
-) -> Result<Merged, &'static str> {
+) -> Result<Merged, String> {
     if let Some(side) = pick(&ancestor, &ours, &theirs) {
         return Ok(Merged::Side(side.cloned()));
     }
@@ -338,7 +364,7 @@ fn merge(
             let Some(executable) =
                 pick(&ancestor.executable, &ours.executable, &theirs.executable).copied()
             else {
-                return Err("the agent and HEAD both changed its mode, differently");
+                return Err("the agent and HEAD both changed its mode, differently".to_string());
             };
             if let Some(bytes) = pick(&ancestor.bytes, &ours.bytes, &theirs.bytes) {
                 return Ok(Merged::Side(Some(File {
@@ -348,11 +374,18 @@ fn merge(
             }
             litze::text::combine(&ancestor.bytes, &[&ours.bytes, &theirs.bytes])
                 .map(|bytes| Merged::Combined(File { bytes, executable }))
-                .ok_or("the agent and HEAD both changed it, differently")
+                .ok_or_else(|| {
+                    let drafts: [places::Draft<'_>; 2] =
+                        [("the agent", &ours.bytes), ("HEAD", &theirs.bytes)];
+                    format!(
+                        "the agent and HEAD both changed it, differently\n    {}",
+                        places::conflicts(&ancestor.bytes, &drafts).join("\n    ")
+                    )
+                })
         }
-        (Some(_), None, _) => Err("the agent deleted it, HEAD changed it"),
-        (Some(_), _, None) => Err("the agent changed it, HEAD deleted it"),
-        _ => Err("the agent and HEAD both added it, differently"),
+        (Some(_), None, _) => Err("the agent deleted it, HEAD changed it".to_string()),
+        (Some(_), _, None) => Err("the agent changed it, HEAD deleted it".to_string()),
+        _ => Err("the agent and HEAD both added it, differently".to_string()),
     }
 }
 
@@ -457,6 +490,9 @@ fn report(
                 plan.combined.join(", ")
             );
         }
+        for line in &plan.settled {
+            println!("  {line}");
+        }
     }
     println!("reviews: {}", root.join(REVIEWS).display());
     println!(
@@ -465,4 +501,5 @@ fn report(
         old.meta().join(REVIEWS).display()
     );
     println!("The original session and checkout were not changed.");
+    super::print_advice(root, head);
 }

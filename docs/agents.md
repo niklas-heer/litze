@@ -53,6 +53,36 @@ there. There’s no Git index in these copies, so turn off any instruction
 that tells the agent to commit or push. Each directory is writable by
 the same user. Run only agents you trust.
 
+An agent can run `litze diff` anywhere inside its directory to see its
+own changes. Preview 3 still needs the names, as in
+`litze diff ../search --agent api`.
+
+If two agents rely on the same new name, such as a JSON field, give it to
+both of them. Litze can’t tell that one writes `previous_state` and the
+other reads `from`.
+
+### Reuse tools and build output
+
+[mise](https://mise.jdx.dev) doesn’t use a `mise.toml` in a new directory
+until you trust it. Its `cargo` or `node` can fail there with “not trusted”.
+If you trust the project, cover all copies of a session with one setting.
+
+```sh
+mise settings add trusted_config_paths "$(realpath ../search)"
+```
+
+The copies don’t include ignored files, so the first build in each one
+starts from nothing. Copy your build output to skip most of that. This
+example is for a Cargo project on Linux.
+
+```sh
+cp -a --reflink=auto target ../search/api/target
+```
+
+On file systems like Btrfs and XFS, the copy shares its data with the
+original until one of them changes. After `advance`, move the folder from
+the agent’s old directory to its new one.
+
 ### Projects with symlinks
 
 Many projects link `CLAUDE.md` to `AGENTS.md` or share a skills folder
@@ -186,9 +216,28 @@ Test the review to make sure the app actually displays two results
 and the icon. The example borrows the icon as shown below.
 
 If the UI agent also sets the limit to `3`, Litze reports an
-`edit/edit` conflict and saves nothing. Inspect each draft with
-`litze diff ../search --agent NAME --edits`. Revise one draft or leave
-an agent out, then retry with the same review name.
+`edit/edit` conflict and saves nothing. It names the lines to look at.
+
+```text
+edit/edit on src/main.rs: api, ui
+  line 5 of the starting version: api has line 5, ui has line 5
+```
+
+Give both drafts the same text at that place, or leave an agent out. Then
+retry with the same review name.
+
+Agents often add code at the same place, such as a new test at the end of
+a file. Litze doesn’t choose the order. Pick the test that should come
+first and copy it into the other draft, right before the test that draft
+added itself. The first draft can stay as it is. Litze sees that its lines
+are already there and counts them once. `try` and `advance` tell you where
+they did that. This works for whole added lines and needs a build newer
+than preview 3.
+
+The order matters because lines you put *before* an addition can change
+what it means. In a `Cargo.toml`, a new `[dev-dependencies]` line would
+move the dependency below it into another section. Litze reports a
+conflict there.
 
 You can inspect a single changed character. When combining edits, Litze
 treats a word or number as a unit. Suppose a timeout starts at `1000`.
@@ -196,7 +245,7 @@ One agent changes it to `2000`, another to `1005`. Even though they
 edited different digits, Litze asks you to choose. It never invents
 `2005` for that timeout.
 
-Identical edits count once. Distinct insertions at the same position, incompatible
+Identical edits count once. Two different insertions at the same position, incompatible
 changes to binary files, different additions at a new path and a deletion
 against an edit still need your decision. Repeated text or large rewrites
 can also make the boundaries unclear. The checkout must still match

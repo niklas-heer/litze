@@ -10,8 +10,8 @@ use serde::Serialize;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::{
-    Edits, File, Session, Tree, USAGE, affected, agent_edits, apply, change_of, files, identity,
-    invalid, kind, load_review, verify_identity,
+    Edits, File, META, REVIEWS, SESSION_FILE, Session, Tree, USAGE, affected, agent_edits, apply,
+    change_of, files, identity, invalid, kind, load_review, verify_identity,
 };
 
 #[derive(Serialize)]
@@ -26,6 +26,38 @@ enum Source<'a> {
         revision: String,
         work: String,
     },
+}
+
+/// The session and draft that `dir` belongs to, as arguments for [`run`].
+pub(super) fn locate(dir: &Path) -> io::Result<Vec<String>> {
+    let dir = dir.canonicalize()?;
+    for root in dir.ancestors() {
+        if !root.join(META).join(SESSION_FILE).is_file() {
+            continue;
+        }
+        // A name that isn't UTF-8 is no agent or review. Don't skip over it.
+        let mut parts = dir
+            .strip_prefix(root)
+            .map_err(|err| invalid(err.to_string()))?
+            .iter()
+            .map(|part| part.to_str().unwrap_or_default());
+        let session = root
+            .to_str()
+            .ok_or_else(|| invalid("the session path must be UTF-8"))?
+            .to_string();
+        return match (parts.next(), parts.next()) {
+            (Some(""), _) | (Some(REVIEWS), Some("")) => break,
+            (Some(REVIEWS), Some(review)) => Ok(vec![session, review.to_string()]),
+            (Some(agent), _) if agent != REVIEWS && agent != META => {
+                Ok(vec![session, "--agent".to_string(), agent.to_string()])
+            }
+            _ => break,
+        };
+    }
+    Err(invalid(format!(
+        "{} is not inside an agent or review directory of a session, so name one\n{USAGE}",
+        dir.display()
+    )))
 }
 
 pub(super) fn run(path: &Path, args: &[&str]) -> io::Result<()> {
