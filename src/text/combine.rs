@@ -23,10 +23,22 @@
 //!      token. Two versions therefore cannot change different digits of one
 //!      value: `10 → 20` and `10 → 13` conflict instead of producing `23`.
 //! 2. Claims of one version that overlap or touch merge into one.
-//! 3. A sorted sweep over all claims accepts each claim only if it lies
-//!    after the previous one. Claims with the same edits from different
-//!    versions count once. Two replacements may touch; an insertion may not
+//! 3. A sorted sweep puts claims that overlap into one group. Two
+//!    replacements may touch without sharing a group; an insertion may not
 //!    touch any claim of another version, so its order would be undefined.
+//!    A group is settled if its claims have the same edits, which then count
+//!    once, or if one version contains what the others add there:
+//!    - every claim in the group only inserts whole lines, at a place they
+//!      share, and no version has two claims in the group,
+//!    - the longest insertion starts with each of the others. It then equals
+//!      that other version with more lines after its addition. Text before
+//!      an addition could change its meaning, as a new section header in
+//!      a TOML file does, so that stays a conflict,
+//!    - each shorter insertion has a letter, digit or `_` in it, so a lone
+//!      brace or blank line that both happen to add settles nothing.
+//!
+//!    Any other group is a conflict. [`contested`] reports the groups in
+//!    which versions differ, settled or not.
 //! 4. The accepted edits are applied to the base. Each edited stretch must
 //!    start and end on a grapheme boundary of the result, and where two
 //!    versions' claims meet, the result must not fuse two tokens into one.
@@ -60,6 +72,7 @@
 //! Inputs that are not UTF-8, or that contain a NUL byte, are treated as
 //! binary and refused.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
@@ -75,7 +88,10 @@ use super::edits;
 /// returns `base`. Identical changes from several versions are applied once.
 ///
 /// The result depends only on the base and on the set of versions, not on
-/// their order. Competing edits within a single word or number conflict,
+/// their order. Lines that one version adds count once if another version
+/// adds them too and continues with more lines. That is how someone settles
+/// two additions: append the second one in the version that has the first.
+/// Competing edits within a single word or number conflict,
 /// even if they affect different letters or digits. A successful merge
 /// still requires review. It can change the meaning of the program.
 ///
@@ -89,6 +105,11 @@ use super::edits;
 ///     combine(base, &[a, b]).as_deref(),
 ///     Some(&b"timeout = 30\nretries = 5\n"[..])
 /// );
+///
+/// // One version already has the line that the other one adds.
+/// let d = b"timeout = 10\nretries = 2\nproxy = none\n";
+/// let e = b"timeout = 10\nretries = 2\nproxy = none\ncolor = auto\n";
+/// assert_eq!(combine(base, &[d, e]).as_deref(), Some(&e[..]));
 ///
 /// // Two different new values for one number are a conflict.
 /// let c = b"timeout = 20\nretries = 2\n";
@@ -111,14 +132,90 @@ pub fn combine(base: &[u8], versions: &[&[u8]]) -> Option<Vec<u8>> {
         [only] => return Some(only.as_bytes().to_vec()),
         _ => {}
     }
-    let tokens = tokens(base);
-    let mut claims = Vec::new();
-    for after in changed {
-        claims.extend(claims_of(base, after, &tokens)?);
+    let mut accepted = Vec::new();
+    for mut group in groups(base, changed.into_iter().enumerate())? {
+        let winner = group.winner(base)?;
+        accepted.push(group.claims.swap_remove(winner));
     }
-    claims.sort_by_key(|claim| (claim.span.start, claim.span.end));
-    let accepted = sweep(claims)?;
     apply(base, &accepted).map(String::into_bytes)
+}
+
+/// A place where versions differ in what they do with the same stretch of
+/// the base. See [`contested`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Contest {
+    /// The bytes of the base that the versions replace. Empty if they only
+    /// insert text.
+    pub base: Range<usize>,
+    /// Each version involved, by its index in the input, with the bytes it
+    /// has there. Empty bytes mean that the version deletes the stretch.
+    pub sides: Vec<(usize, Range<usize>)>,
+    /// The first version that contains what all others add here, so
+    /// [`combine`] takes its text. `None` is a conflict.
+    pub settled_by: Option<usize>,
+}
+
+/// The places where versions disagree, in base order.
+///
+/// Explains [`combine`]: it returns `None` for every unsettled place.
+/// Changes that several versions make identically aren't listed. Returns
+/// `None` if an input isn't text or a comparison exceeds its limits.
+/// [`combine`] can also refuse without an unsettled place, when separate
+/// changes would join into one word or character.
+///
+/// ```
+/// use litze::text::contested;
+///
+/// let places = contested(b"one\n", &[b"one\ntwo\n", b"one\nzwei\n"]).unwrap();
+/// assert_eq!(places.len(), 1);
+/// assert_eq!(places[0].base, 4..4);
+/// assert_eq!(places[0].sides, [(0, 4..8), (1, 4..9)]);
+/// assert_eq!(places[0].settled_by, None);
+/// ```
+#[must_use]
+pub fn contested(base: &[u8], versions: &[&[u8]]) -> Option<Vec<Contest>> {
+    let base = plain_text(base)?;
+    let mut changed = Vec::new();
+    for (index, version) in versions.iter().enumerate() {
+        let version = plain_text(version)?;
+        if version != base {
+            changed.push((index, version));
+        }
+    }
+    // Like combine, don't compare anything if there is only one new text.
+    if changed
+        .windows(2)
+        .all(|pair| matches!(pair, [a, b] if a.1 == b.1))
+    {
+        return Some(Vec::new());
+    }
+    let mut out = Vec::new();
+    for group in groups(base, changed.into_iter())? {
+        if group.agrees() {
+            continue;
+        }
+        let settled_by = group
+            .winner(base)
+            .and_then(|winner| group.claims.get(winner))
+            .map(|claim| claim.version);
+        let edits = || group.claims.iter().flat_map(|claim| &claim.changes);
+        let start = edits().map(|change| change.old.start).min()?;
+        let end = edits().map(|change| change.old.end).max()?;
+        let mut sides: Vec<(usize, Range<usize>)> = Vec::new();
+        for claim in &group.claims {
+            match sides.iter_mut().find(|(index, _)| *index == claim.version) {
+                Some((_, stretch)) => stretch.end = stretch.end.max(claim.stretch.end),
+                None => sides.push((claim.version, claim.stretch.clone())),
+            }
+        }
+        sides.sort_unstable_by_key(|(index, _)| *index);
+        out.push(Contest {
+            base: start..end,
+            sides,
+            settled_by,
+        });
+    }
+    Some(out)
 }
 
 /// One accepted edit: bytes `old` of the base become `new`.
@@ -132,6 +229,10 @@ struct Change<'t> {
 /// affect.
 #[derive(Debug)]
 struct Claim<'t> {
+    /// Which version made these edits.
+    version: usize,
+    /// What the edits cover in that version.
+    stretch: Range<usize>,
     span: Range<usize>,
     /// An insertion could land on the start of the span.
     sticky_start: bool,
@@ -154,6 +255,123 @@ impl Claim<'_> {
     }
 }
 
+/// Claims that overlap, sorted by span.
+#[derive(Debug)]
+struct Group<'t> {
+    span: Range<usize>,
+    sticky_end: bool,
+    claims: Vec<Claim<'t>>,
+}
+
+impl Group<'_> {
+    /// Whether every claim makes the same edits.
+    fn agrees(&self) -> bool {
+        self.claims
+            .windows(2)
+            .all(|pair| matches!(pair, [a, b] if a.changes == b.changes))
+    }
+
+    /// The claim that stands for the whole group, or `None` if it conflicts.
+    fn winner(&self, base: &str) -> Option<usize> {
+        if self.agrees() {
+            return Some(0);
+        }
+        // The longest insertion, and the first of those for a fixed choice.
+        let mut winner = 0;
+        let mut longest = 0;
+        for (index, claim) in self.claims.iter().enumerate() {
+            let length = claim.insertion()?.new.len();
+            if length > longest {
+                (winner, longest) = (index, length);
+            }
+        }
+        let all = self.claims.get(winner)?;
+        let mut versions: Vec<usize> = self.claims.iter().map(|claim| claim.version).collect();
+        versions.sort_unstable();
+        // Two separate additions could both match one copy of the text.
+        if versions
+            .windows(2)
+            .any(|pair| matches!(pair, [a, b] if a == b))
+        {
+            return None;
+        }
+        self.claims
+            .iter()
+            .enumerate()
+            .all(|(index, claim)| index == winner || contains(base, all, claim))
+            .then_some(winner)
+    }
+}
+
+impl<'t> Claim<'t> {
+    /// The only edit of this claim, if it inserts text and removes none.
+    fn insertion(&self) -> Option<&Change<'t>> {
+        match self.changes.as_slice() {
+            [only] if only.old.is_empty() => Some(only),
+            _ => None,
+        }
+    }
+}
+
+/// Whether `all` inserts the lines that `part` inserts and then more, at
+/// a place in the base where both can stand.
+fn contains(base: &str, all: &Claim<'_>, part: &Claim<'_>) -> bool {
+    let (Some(longer), Some(shorter)) = (all.insertion(), part.insertion()) else {
+        return false;
+    };
+    // An insertion after `#[test]` can also stand before it, where it may
+    // line up with an addition that doesn't end in `#[test]`. The spans say
+    // how far up both can go.
+    let up = all.span.start.max(part.span.start);
+    let first = match base.get(..up) {
+        Some(head) if head.is_empty() || head.ends_with('\n') => up,
+        _ => base
+            .get(up..)
+            .and_then(|rest| rest.find('\n'))
+            .map_or(base.len(), |line| up + line + 1),
+    };
+    [first, shorter.old.start, longer.old.start]
+        .into_iter()
+        .any(|at| {
+            let line_start = base
+                .get(..at)
+                .is_some_and(|head| head.is_empty() || head.ends_with('\n'));
+            let (true, Some(all), Some(part)) = (
+                line_start,
+                slide(base, longer, at),
+                slide(base, shorter, at),
+            ) else {
+                return false;
+            };
+            all.ends_with('\n')
+                && part.ends_with('\n')
+                && part.graphemes(true).any(wordish)
+                && all.starts_with(&*part)
+        })
+}
+
+/// The text to insert at `to` for the same result as `change`, or `None` if
+/// no text does that.
+fn slide<'t>(base: &str, change: &Change<'t>, to: usize) -> Option<Cow<'t, str>> {
+    let from = change.old.start;
+    if to == from {
+        return Some(Cow::Borrowed(change.new));
+    }
+    if from < to {
+        let gap = base.get(from..to)?;
+        let moved = format!("{}{gap}", change.new);
+        moved
+            .strip_prefix(gap)
+            .map(|text| Cow::Owned(text.to_string()))
+    } else {
+        let gap = base.get(to..from)?;
+        let moved = format!("{gap}{}", change.new);
+        moved
+            .strip_suffix(gap)
+            .map(|text| Cow::Owned(text.to_string()))
+    }
+}
+
 fn plain_text(bytes: &[u8]) -> Option<&str> {
     if bytes.contains(&0) {
         return None;
@@ -162,7 +380,12 @@ fn plain_text(bytes: &[u8]) -> Option<&str> {
 }
 
 /// The claims of one version, sorted and separated by unclaimed text.
-fn claims_of<'t>(base: &str, after: &'t str, original: &[Range<usize>]) -> Option<Vec<Claim<'t>>> {
+fn claims_of<'t>(
+    base: &str,
+    version: usize,
+    after: &'t str,
+    original: &[Range<usize>],
+) -> Option<Vec<Claim<'t>>> {
     let list = edits(base, after);
     if list.is_empty() {
         return None;
@@ -192,6 +415,8 @@ fn claims_of<'t>(base: &str, after: &'t str, original: &[Range<usize>]) -> Optio
         let start = inside(original, start).map_or(start, |token| token.start);
         let end = inside(original, end).map_or(end, |token| token.end);
         let claim = Claim {
+            version,
+            stretch: edit.new.clone(),
             span: start..end,
             sticky_start: sticky_left && lo == start,
             sticky_end: sticky_right && hi == end,
@@ -203,6 +428,7 @@ fn claims_of<'t>(base: &str, after: &'t str, original: &[Range<usize>]) -> Optio
         match own.last_mut() {
             Some(previous) if claim.span.start <= previous.span.end => {
                 previous.widen(&claim);
+                previous.stretch.end = claim.stretch.end;
                 previous.changes.extend(claim.changes);
             }
             _ => own.push(claim),
@@ -344,23 +570,38 @@ fn inside(tokens: &[Range<usize>], at: usize) -> Option<&Range<usize>> {
     tokens.get(index).filter(|token| token.start < at)
 }
 
-/// Accept claims in order, merging duplicates and refusing any overlap.
-fn sweep(claims: Vec<Claim<'_>>) -> Option<Vec<Claim<'_>>> {
-    let mut out: Vec<Claim<'_>> = Vec::with_capacity(claims.len());
+/// Compare every version with the base and group the claims that overlap.
+fn groups<'t>(
+    base: &str,
+    versions: impl Iterator<Item = (usize, &'t str)>,
+) -> Option<Vec<Group<'t>>> {
+    let tokens = tokens(base);
+    let mut claims = Vec::new();
+    for (index, after) in versions {
+        claims.extend(claims_of(base, index, after, &tokens)?);
+    }
+    claims.sort_by_key(|claim| (claim.span.start, claim.span.end));
+    let mut out: Vec<Group<'t>> = Vec::with_capacity(claims.len());
     for claim in claims {
         if let Some(last) = out.last_mut() {
-            if last.changes == claim.changes {
-                last.widen(&claim);
-                continue;
-            }
             let touching = claim.span.start == last.span.end;
             if claim.span.start < last.span.end
                 || (touching && (last.sticky_end || claim.sticky_start))
             {
-                return None;
+                if claim.span.end > last.span.end {
+                    (last.span.end, last.sticky_end) = (claim.span.end, claim.sticky_end);
+                } else if claim.span.end == last.span.end {
+                    last.sticky_end |= claim.sticky_end;
+                }
+                last.claims.push(claim);
+                continue;
             }
         }
-        out.push(claim);
+        out.push(Group {
+            span: claim.span.clone(),
+            sticky_end: claim.sticky_end,
+            claims: vec![claim],
+        });
     }
     Some(out)
 }
@@ -414,7 +655,7 @@ fn apply(base: &str, claims: &[Claim<'_>]) -> Option<String> {
 #[cfg(test)]
 #[allow(clippy::indexing_slicing, clippy::format_collect)]
 mod tests {
-    use super::{combine, tokens};
+    use super::{Contest, combine, contested, tokens};
 
     /// Combine string versions in every order and check that the order does
     /// not change the outcome.
@@ -530,6 +771,167 @@ mod tests {
         );
         assert_eq!(merge("ab", &["xab", "xab"]).as_deref(), Some("xab"));
         assert_eq!(merge("", &["x", "x"]).as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn a_version_holding_the_other_addition_settles_it() {
+        let base = "one\n}\ntwo\n";
+        let at = |text: &str| format!("one\n}}\n{text}two\n");
+        let (a, b, c) = ("fn a() {\n}\n", "fn b() {\n}\n", "fn c() {\n}\n");
+        let (ab, abc) = (at(&[a, b].concat()), at(&[a, b, c].concat()));
+        // Any order works, by appending to whichever addition comes first.
+        assert_eq!(merge(base, &[&at(a), &ab]), Some(ab.clone()));
+        let ba = at(&[b, a].concat());
+        assert_eq!(merge(base, &[&ba, &at(b)]), Some(ba));
+        assert_eq!(merge(base, &[&at(a), &ab, &abc]), Some(abc.clone()));
+        assert_eq!(merge(base, &[&at(a), &at(a), &abc]), Some(abc));
+        // Before a similar test, where the diff puts the shared `#[test]`
+        // line first, and with a helper that has no such line.
+        let base = "x\n#[test]\nfn z() {}\n";
+        let one = "x\n#[test]\nfn a() {}\n#[test]\nfn z() {}\n";
+        let two = "x\n#[test]\nfn a() {}\nfn help() {}\n#[test]\nfn z() {}\n";
+        assert_eq!(merge(base, &[one, two]).as_deref(), Some(two));
+        // The end of the file, an empty file and CRLF line endings.
+        assert_eq!(
+            merge("x\n", &["x\na\n", "x\na\nb\n"]).as_deref(),
+            Some("x\na\nb\n")
+        );
+        assert_eq!(merge("", &["a\n", "a\nb\n"]).as_deref(), Some("a\nb\n"));
+        assert_eq!(
+            merge("x\r\n", &["x\r\na\r\n", "x\r\na\r\nb\r\n"]).as_deref(),
+            Some("x\r\na\r\nb\r\n")
+        );
+        // The rest of both versions still combines.
+        assert_eq!(
+            merge(
+                "k = 1\nx\ny\n",
+                &["k = 2\nx\na\ny\n", "k = 1\nx\na\nb\ny\n"]
+            )
+            .as_deref(),
+            Some("k = 2\nx\na\nb\ny\n")
+        );
+    }
+
+    #[test]
+    fn additions_that_only_look_contained_conflict() {
+        for (base, a, b) in [
+            // The same line inside another version's new block.
+            ("x\ny\n", "x\nreturn;\ny\n", "x\nif z {\nreturn;\n}\ny\n"),
+            (
+                "x\ny\n",
+                "x\nreturn;\ny\n",
+                "x\nif z { // }\nreturn;\n}\ny\n",
+            ),
+            // The same line under another header.
+            (
+                "[dependencies]\nserde = \"1\"\n",
+                "[dependencies]\nserde = \"1\"\nanyhow = \"1\"\n",
+                "[dependencies]\nserde = \"1\"\n\n[dev-dependencies]\nanyhow = \"1\"\n",
+            ),
+            (
+                "def f():\n    setup()\n",
+                "def f():\n    setup()\n    cleanup()\n",
+                "def f():\n    setup()\n\ndef g():\n    cleanup()\n",
+            ),
+            ("x\n", "x\nrun();\n", "x\n/*\nrun();\n*/\n"),
+            // Nothing in it that identifies the addition.
+            ("x\ny\n", "x\n}\ny\n", "x\n}\nz\ny\n"),
+            ("x\ny\n", "x\n\ny\n", "x\n\nz\ny\n"),
+            // Part of a line, and lines in another order or with a gap.
+            ("x\ny\n", "x\nb\ny\n", "x\nab\ny\n"),
+            ("x\ny\n", "x\na\nb\ny\n", "x\nb\na\ny\n"),
+            ("x\ny\n", "x\na\nb\ny\n", "x\na\nc\nb\ny\n"),
+            ("f()", "f(x)", "f(x, y)"),
+            // The larger version also changes what was there.
+            ("x\ny\n", "x\na\ny\n", "x\na\nb\nz\n"),
+        ] {
+            assert_eq!(merge(base, &[a, b]), None, "{base:?} {a:?} {b:?}");
+        }
+        // One copy can't stand for two separate additions.
+        let twice = "x\na\nx\na\nx\n";
+        let once = "x\na\nb\nx\nx\n";
+        if let Some(out) = merge("x\nx\nx\n", &[twice, once]) {
+            assert_eq!(out.matches("a\n").count(), 2, "{out:?}");
+        }
+    }
+
+    #[test]
+    fn random_settled_additions_keep_every_line() {
+        let mut seed = 0x9e37_79b9_u32;
+        let mut next = |n: usize| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) as usize % n
+        };
+        // Blocks share lines with each other and with the base, so additions
+        // can slide.
+        let blocks = [
+            "\n#[test]\nfn a() {\n    stop();\n}\n",
+            "\n#[test]\nfn b() {\n    stop();\n}\n",
+            "\n#[test]\nfn c() {\n    go();\n    stop();\n}\n",
+            "fn d() {\n}\n",
+        ];
+        let (mut settled, mut rounds) = (0, 0);
+        for _ in 0..2000 {
+            let lines = 1 + next(4);
+            let base: Vec<&str> = (0..lines)
+                .map(|_| ["\n#[test]\nfn z() {\n    stop();\n}\n", "end\n", "}\n"][next(3)])
+                .collect();
+            let at = next(lines + 1);
+            let version = |added: &str| {
+                let (head, tail) = base.split_at(at);
+                [head.concat(), added.to_string(), tail.concat()].concat()
+            };
+            let mut order: Vec<&str> = blocks.to_vec();
+            for i in (1..order.len()).rev() {
+                order.swap(i, next(i + 1));
+            }
+            order.truncate(2 + next(3));
+            let all = version(&order.concat());
+            let one = version(&order[..=next(order.len())].concat());
+            let two = version(&order[..=next(order.len())].concat());
+            rounds += 1;
+            // Never anything but the settled text, or an honest refusal.
+            if let Some(out) = merge(&base.concat(), &[&one, &two, &all]) {
+                assert_eq!(out, all, "{base:?} {one:?} {two:?}");
+                settled += 1;
+            }
+        }
+        // A few tiny repetitive files stay a conflict.
+        assert!(
+            settled * 100 >= rounds * 99,
+            "{settled} of {rounds} settled"
+        );
+    }
+
+    #[test]
+    fn contested_places_explain_the_outcome() {
+        let base = b"one\ntwo\nthree\n";
+        let a = b"ONE\ntwo\nthree\na\n";
+        let b = b"eins\ntwo\nthree\na\nb\n";
+        let same = b"ONE\ntwo\nthree\n";
+        assert_eq!(
+            contested(base, &[a, base, b]),
+            Some(vec![
+                Contest {
+                    base: 0..3,
+                    sides: vec![(0, 0..3), (2, 0..4)],
+                    settled_by: None,
+                },
+                Contest {
+                    base: 14..14,
+                    sides: vec![(0, 14..16), (2, 15..19)],
+                    settled_by: Some(2),
+                },
+            ])
+        );
+        assert_eq!(contested(base, &[same, same]), Some(Vec::new()));
+        assert_eq!(contested(base, &[b"\0"]), None);
+        // One new text needs no comparison, however repetitive it is.
+        let long = format!("a{}+", "-".repeat(4352));
+        let short = format!("A{}+", "-".repeat(4096));
+        let same = [short.as_bytes(), short.as_bytes()];
+        assert_eq!(contested(long.as_bytes(), &same), Some(Vec::new()));
+        assert_eq!(combine(long.as_bytes(), &same), Some(short.into_bytes()));
     }
 
     #[test]

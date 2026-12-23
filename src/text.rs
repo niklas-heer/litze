@@ -58,7 +58,7 @@ use similar::algorithms::{DiffHook, myers};
 use unicode_segmentation::UnicodeSegmentation;
 
 mod combine;
-pub use combine::combine;
+pub use combine::{Contest, combine, contested};
 
 #[cfg(test)]
 mod tests;
