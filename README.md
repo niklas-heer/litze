@@ -6,11 +6,11 @@ Pick the drafts you want, leave unfinished work out and test them in a
 separate folder. Then apply the exact edits you tested, even if an agent
 has already moved on and broken the build.
 
-Litze works alongside Git. Preview 3 is a native desktop app and CLI for
+Litze works alongside Git. Preview 4 is a native desktop app and CLI for
 Linux x86_64 and Apple Silicon Macs. You need Git. You don’t need Rust.
 
 [Try the browser demo](https://litze.nheer.io/#demo) ·
-[Download preview 3](#download-litze-desktop) ·
+[Download preview 4](#download-litze-desktop) ·
 [Docs](https://litze.nheer.io/docs/) ·
 [Vision](docs/vision.md)
 
@@ -29,7 +29,7 @@ and coming back to it after the agents keep editing.
   Litze flags what changed. It still applies the exact edits you tested,
   as unstaged Git changes.
 - **Fewer conflicts, faster review.** Litze combines independent edits on
-  the same line. Competing edits stop and name the file. Character-level
+  the same line. Competing edits stop and name the lines. Character-level
   diffs pinpoint a one-letter change, such as a new shortcut label whose
   key binding nobody changed.
 - **Commit what’s ready and keep going.** After you commit in Git,
@@ -42,9 +42,9 @@ and coming back to it after the agents keep editing.
 
 ## Download Litze Desktop
 
-**[Linux x86_64 (.tar.gz)](https://github.com/niklas-heer/litze/releases/download/v0.1.0-preview.3/litze-0.1.0-preview.3-linux-x86_64.tar.gz)** ·
-**[macOS Apple Silicon (.zip)](https://github.com/niklas-heer/litze/releases/download/v0.1.0-preview.3/Litze-0.1.0-preview.3-macos-arm64.zip)** ·
-[Install instructions and checksums](docs/desktop.md#download-preview-3)
+**[Linux x86_64 (.tar.gz)](https://github.com/niklas-heer/litze/releases/download/v0.1.0-preview.4/litze-0.1.0-preview.4-linux-x86_64.tar.gz)** ·
+**[macOS Apple Silicon (.zip)](https://github.com/niklas-heer/litze/releases/download/v0.1.0-preview.4/Litze-0.1.0-preview.4-macos-arm64.zip)** ·
+[Install instructions and checksums](docs/desktop.md#download-preview-4)
 
 Each download contains Litze Desktop and the matching `litze` command.
 Both need Git.
@@ -111,7 +111,7 @@ settings.
 +const VIEW: panel::View = panel::View { limit: 2, icon: true };
 ```
 
-If they had set different limits, Litze would stop and name the file.
+If they had set different limits, Litze would stop and name the lines.
 Run your build and tests in `../search/reviews/first`.
 
 **4. Apply the version that passed.**
@@ -139,7 +139,7 @@ compatible unfinished and newer drafts. If a draft conflicts with the
 commit, Litze flags it. Point the agents at their new folders. The old
 reviews stay in `../search`.
 
-## Limits in preview 3
+## Limits in preview 4
 
 - Litze makes plain copies from `HEAD`. It doesn’t import existing Git
   worktrees or launch agents for you.

@@ -54,7 +54,7 @@ that tells the agent to commit or push. Each directory is writable by
 the same user. Run only agents you trust.
 
 An agent can run `litze diff` anywhere inside its directory to see its
-own changes. Preview 3 still needs the names, as in
+own changes. From anywhere else, name the session and the agent, as in
 `litze diff ../search --agent api`.
 
 If two agents rely on the same new name, such as a JSON field, give it to
@@ -231,8 +231,8 @@ a file. Litze doesn’t choose the order. Pick the test that should come
 first and copy it into the other draft, right before the test that draft
 added itself. The first draft can stay as it is. Litze sees that its lines
 are already there and counts them once. `try` and `advance` tell you where
-they did that. This works for whole added lines and needs a build newer
-than preview 3.
+they did that. This works for whole added lines. You need preview 4 or
+newer.
 
 The order matters because lines you put *before* an addition can change
 what it means. In a `Cargo.toml`, a new `[dev-dependencies]` line would
