@@ -17,17 +17,7 @@ litze = { path = ".." }
 unicode-segmentation = "1.14.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-rune = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036", features = ["tooling"] }
-[patch.crates-io]
-winit = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036" }
-accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036" }
-accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036" }
-accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036" }
-accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "6a7cb4fadafb212e16aca94369f8abea8066b036" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "edefdc73adf6a93c89a5858908b32b9b6cfa04ed", features = ["tooling"] }
 
 [dev-dependencies]
 tempfile = "3"
