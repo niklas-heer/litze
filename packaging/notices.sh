@@ -12,14 +12,16 @@
 # and the pinned upstream license files.
 #
 # cargo-about covers every crate in both dependency graphs. Rune also embeds
-# fonts and cursor images into the desktop binary; this script appends their
-# notices from the locked Rune checkout, and fails if any expected file is
-# missing so a Rune update cannot silently drop them.
+# fonts, cursor images and Unicode tables into the desktop binary and adapts
+# accessibility code; this script appends their notices from the locked Rune
+# checkout, and fails if any expected file is missing so a Rune update cannot
+# silently drop them.
 #
-# Part 4 lists where to get the source of every MPL-2.0 crate. The script
-# derives the list from `cargo metadata --locked` for both graphs, checks it
-# against cargo-about's output, and fails if such a crate comes from a source
-# other than crates.io or a pinned Git revision.
+# Part 4 lists where to get the source of every MPL-2.0 crate, and is left out
+# when there are none. The script derives the list from `cargo metadata
+# --locked` for both graphs, checks it against cargo-about's output, and fails
+# if such a crate comes from a source other than crates.io or a pinned Git
+# revision.
 #
 # Set CARGO_ABOUT to a cargo-about 0.9.2 binary to skip `mise exec`. The
 # script uses jq from PATH, or runs jq through mise if it is missing.
@@ -93,22 +95,29 @@ rune_rev=$(sed -n 's/^source = "git+https:\/\/github.com\/anomalyco\/rune?rev=\(
 need() {
 	[ -f "$rune_root/$1" ] || die "Rune $rune_rev no longer has $1; review the embedded asset notices"
 }
-inter=crates/rune/assets/Inter-LICENSE.txt
-plex=crates/rune/assets/IBMPlexMono-LICENSE.txt
-cantarell=vendor/sctk-adwaita/src/title/Cantarell-Regular.ttf
+inter=crates/rune-text-fonts/assets/Inter-LICENSE.txt
+plex=crates/rune-text-fonts/assets/IBMPlexMono-LICENSE.txt
+default_fonts=crates/rune-text-fonts/src/fonts/default_fonts.rs
+a11y_notices=crates/rune-a11y/THIRD_PARTY_NOTICES.md
+unicode_tables=crates/rune-unicode/src/tables/ascii.rs
 rune_notices=THIRD_PARTY_NOTICES.md
-for f in "$inter" "$plex" "$cantarell" "$rune_notices" crates/rune-text/src/fonts/default_fonts.rs crates/rune/src/input/cursor.rs; do
+for f in "$inter" "$plex" "$default_fonts" "$a11y_notices" "$unicode_tables" "$rune_notices" crates/rune-el/src/input/cursor.rs; do
 	need "$f"
 done
-grep -q 'Inter-Regular.ttf' "$rune_root/crates/rune-text/src/fonts/default_fonts.rs" || die "Rune no longer embeds Inter; review the notices"
-grep -q 'IBMPlexMono-Regular.ttf' "$rune_root/crates/rune-text/src/fonts/default_fonts.rs" || die "Rune no longer embeds IBM Plex Mono; review the notices"
-grep -q 'include_bytes!("Cantarell-Regular.ttf")' "$rune_root/vendor/sctk-adwaita/src/title/ab_glyph_renderer.rs" || die "sctk-adwaita no longer embeds Cantarell; review the notices"
+grep -q 'Inter-Regular.ttf' "$rune_root/$default_fonts" || die "Rune no longer embeds Inter; review the notices"
+grep -q 'IBMPlexMono-Regular.ttf' "$rune_root/$default_fonts" || die "Rune no longer embeds IBM Plex Mono; review the notices"
 grep -q '^This Font Software is licensed under the SIL Open Font License, Version 1.1.' "$rune_root/$inter" || die "unexpected $inter"
 
 # The Chromium cursor section of Rune's own notices, up to the next separator.
 awk '/^## [0-9]+\. Chromium Windows Cursor Bitmaps/{p=1} p&&/^---$/{exit} p' \
 	"$rune_root/$rune_notices" >"$work/cursors.md"
 grep -q 'Copyright 2015 The Chromium Authors' "$work/cursors.md" || die "Chromium cursor notice not found in Rune's $rune_notices"
+
+# The full Unicode notice heads each generated table, as a comment.
+awk '/^\/\/ UNICODE LICENSE V3/{p=1} p&&!/^\/\//{exit} p' "$rune_root/$unicode_tables" |
+	sed 's/^\/\/ \{0,1\}//' >"$work/unicode.txt"
+grep -q 'Unicode, Inc.' "$work/unicode.txt" || die "Unicode notice not found in $unicode_tables"
+grep -q 'AccessKit Authors' "$rune_root/$a11y_notices" || die "AccessKit notice not found in $a11y_notices"
 
 # MPL-2.0 crates: walk the normal (non-dev, non-build) dependencies of each
 # package for the targets in about.toml, like cargo-about does, and keep every
@@ -142,13 +151,11 @@ for manifest in "$source_dir/Cargo.toml" "$source_dir/desktop/Cargo.toml"; do
 	"${jq[@]}" -r -f "$work/mpl.jq" "$work/graph.json" >>"$work/mpl.tsv" || die "cannot list MPL crates for $manifest"
 done
 sort -u -o "$work/mpl.tsv" "$work/mpl.tsv"
-[ -s "$work/mpl.tsv" ] || die "found no MPL-2.0 crates; review Part 4 of the notices"
 
 # Every crate cargo-about files under MPL-2.0 must have a source entry.
 awk '/\(MPL-2\.0\)$/{p=1; next} p&&/^  - /{print $2" "$3; seen=1; next} p&&seen{p=0; seen=0}' \
 	"$work/cli.txt" "$work/desktop.txt" | sort -u >"$work/about-mpl.txt"
 cut -f1,2 "$work/mpl.tsv" | tr '\t' ' ' | sort -u >"$work/meta-mpl.txt"
-[ -s "$work/about-mpl.txt" ] || die "cargo-about lists no MPL-2.0 crates; review Part 4 of the notices"
 missing=$(comm -23 "$work/about-mpl.txt" "$work/meta-mpl.txt")
 [ -z "$missing" ] || die "cargo-about lists MPL-2.0 crates that cargo metadata missed: $missing"
 
@@ -189,7 +196,7 @@ rule='==========================================================================
 	printf 'including the Rune UI framework (https://github.com/anomalyco/rune,\n'
 	printf 'revision %s).\n\n' "$rune_rev"
 	cat "$work/desktop.txt"
-	printf '\n%s\nPart 3: Fonts and images embedded in Litze Desktop by Rune\n%s\n\n' "$rule" "$rule"
+	printf '\n%s\nPart 3: Fonts, images, data and adapted code in Rune\n%s\n\n' "$rule" "$rule"
 	printf -- '------------------------------------------------------------------------------\n'
 	printf 'Inter (Inter-Regular, Inter-Medium, Inter-SemiBold)\n\n'
 	cat "$rune_root/$inter"
@@ -197,39 +204,43 @@ rule='==========================================================================
 	printf 'IBM Plex Mono (IBMPlexMono-Regular)\n\n'
 	cat "$rune_root/$plex"
 	printf '\n------------------------------------------------------------------------------\n'
-	printf 'Cantarell (Cantarell-Regular, Linux window title bar via sctk-adwaita)\n\n'
-	printf 'Copyright (c) 2009-2011, Understanding Limited (dave@understandinglimited.com),\n'
-	printf 'Copyright (c) 2010-2011, Jakub Steiner (jimmac@gmail.com).\n\n'
-	# Same SIL Open Font License 1.1 text as shipped with Inter, without its copyright line.
-	sed -n '/^This Font Software is licensed under the SIL Open Font License/,$p' "$rune_root/$inter"
-	printf '\n------------------------------------------------------------------------------\n'
 	sed 's/^## [0-9]*\. //' "$work/cursors.md"
-	printf '\n%s\nPart 4: Source code for MPL-2.0 components\n%s\n\n' "$rule" "$rule"
-	printf 'The crates below are licensed under the Mozilla Public License 2.0\n'
-	printf '(MPL-2.0), reproduced in Parts 1 and 2. Litze distributes them\n'
-	printf 'unmodified, at the exact versions pinned in Cargo.lock and\n'
-	printf 'desktop/Cargo.lock at https://github.com/niklas-heer/litze. You can get\n'
-	printf 'the source code of each version from the links below.\n\n'
-	cat "$work/mpl.txt"
+	printf '\n------------------------------------------------------------------------------\n'
+	printf 'Unicode data tables (rune-unicode)\n\n'
+	cat "$work/unicode.txt"
+	printf '\n------------------------------------------------------------------------------\n'
+	printf 'Accessibility code adapted by Rune (rune-a11y). Part 1 has the Apache-2.0 text.\n\n'
+	cat "$rune_root/$a11y_notices"
+	printf '\n'
+	if [ -s "$work/mpl.tsv" ]; then
+		printf '\n%s\nPart 4: Source code for MPL-2.0 components\n%s\n\n' "$rule" "$rule"
+		printf 'The crates below are licensed under the Mozilla Public License 2.0\n'
+		printf '(MPL-2.0), reproduced in Parts 1 and 2. Litze distributes them\n'
+		printf 'unmodified, at the exact versions pinned in Cargo.lock and\n'
+		printf 'desktop/Cargo.lock at https://github.com/niklas-heer/litze. You can get\n'
+		printf 'the source code of each version from the links below.\n\n'
+		cat "$work/mpl.txt"
+	fi
 } >"$work/notices.txt"
 
-# Sanity checks: both graphs, both platforms, Rune, MPL-2.0 sources and no
+# Sanity checks: both graphs, both platforms, Rune, any MPL-2.0 sources and no
 # template leftovers or HTML escapes.
 check() {
 	grep -q -F -- "$1" "$work/notices.txt" || die "generated notices lack '$1'"
 }
 check '  - similar '
 check '  - rune-text '
-check '  - objc2-app-kit '
-check '  - wayland-client '
+check '  - rune-objc '
+check '  - rune-wayland '
 check 'Copyright (c) 2026 Anomaly'
 check 'The Inter Project Authors'
 check 'IBM Corp.'
 check 'The Chromium Authors'
-check 'Part 4: Source code for MPL-2.0 components'
-check 'https://crates.io/crates/spellbook/'
-check 'https://crates.io/crates/opuscule/'
-check 'https://crates.io/crates/symphonia/'
+check 'UNICODE LICENSE V3'
+check 'The AccessKit Authors'
+if [ -s "$work/mpl.tsv" ]; then
+	check 'Part 4: Source code for MPL-2.0 components'
+fi
 if grep -q -F '{{' "$work/notices.txt"; then
 	die "generated notices contain unrendered template text"
 fi

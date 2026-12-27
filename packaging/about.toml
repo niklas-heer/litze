@@ -35,9 +35,65 @@ path = "LICENSE"
 license = "MIT"
 checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
 
+[procwatch.clarify]
+license = "MIT"
+[[procwatch.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-a11y.clarify]
+license = "MIT"
+[[rune-a11y.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-alloc.clarify]
+license = "MIT"
+[[rune-alloc.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-codecs.clarify]
+license = "MIT"
+[[rune-codecs.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
 [rune-core.clarify]
 license = "MIT"
 [[rune-core.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-cpu-boot.clarify]
+license = "MIT"
+[[rune-cpu-boot.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-dbus.clarify]
+license = "MIT"
+[[rune-dbus.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-deflate.clarify]
+license = "MIT"
+[[rune-deflate.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-devtools.clarify]
+license = "MIT"
+[[rune-devtools.clarify.git]]
 path = "LICENSE"
 license = "MIT"
 checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
@@ -49,9 +105,37 @@ path = "LICENSE"
 license = "MIT"
 checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
 
+[rune-el.clarify]
+license = "MIT"
+[[rune-el.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-font.clarify]
+license = "MIT"
+[[rune-font.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
 [rune-gpu.clarify]
 license = "MIT"
 [[rune-gpu.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-host.clarify]
+license = "MIT"
+[[rune-host.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-hunspell.clarify]
+license = "MIT"
+[[rune-hunspell.clarify.git]]
 path = "LICENSE"
 license = "MIT"
 checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
@@ -63,6 +147,20 @@ path = "LICENSE"
 license = "MIT"
 checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
 
+[rune-jpeg.clarify]
+license = "MIT"
+[[rune-jpeg.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-json.clarify]
+license = "MIT"
+[[rune-json.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
 [rune-justify.clarify]
 license = "MIT"
 [[rune-justify.clarify.git]]
@@ -70,9 +168,23 @@ path = "LICENSE"
 license = "MIT"
 checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
 
-[rune-media.clarify]
+[rune-layout.clarify]
 license = "MIT"
-[[rune-media.clarify.git]]
+[[rune-layout.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-media-av.clarify]
+license = "MIT"
+[[rune-media-av.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-media-surface.clarify]
+license = "MIT"
+[[rune-media-surface.clarify.git]]
 path = "LICENSE"
 license = "MIT"
 checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
@@ -84,6 +196,13 @@ path = "LICENSE"
 license = "MIT"
 checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
 
+[rune-objc.clarify]
+license = "MIT"
+[[rune-objc.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
 [rune-paint.clarify]
 license = "MIT"
 [[rune-paint.clarify.git]]
@@ -91,9 +210,72 @@ path = "LICENSE"
 license = "MIT"
 checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
 
+[rune-present.clarify]
+license = "MIT"
+[[rune-present.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
 [rune-preview.clarify]
 license = "MIT"
 [[rune-preview.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-rand.clarify]
+license = "MIT"
+[[rune-rand.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-render-core.clarify]
+license = "MIT"
+[[rune-render-core.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-render-fx.clarify]
+license = "MIT"
+[[rune-render-fx.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-runtime.clarify]
+license = "MIT"
+[[rune-runtime.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-runtime-a11y.clarify]
+license = "MIT"
+[[rune-runtime-a11y.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-runtime-paint.clarify]
+license = "MIT"
+[[rune-runtime-paint.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-shape.clarify]
+license = "MIT"
+[[rune-shape.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-shell.clarify]
+license = "MIT"
+[[rune-shell.clarify.git]]
 path = "LICENSE"
 license = "MIT"
 checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
@@ -112,16 +294,23 @@ path = "LICENSE"
 license = "MIT"
 checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
 
-[rune-taffy.clarify]
+[rune-text.clarify]
 license = "MIT"
-[[rune-taffy.clarify.git]]
+[[rune-text.clarify.git]]
 path = "LICENSE"
 license = "MIT"
 checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
 
-[rune-text.clarify]
+[rune-text-raster.clarify]
 license = "MIT"
-[[rune-text.clarify.git]]
+[[rune-text-raster.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-text-types.clarify]
+license = "MIT"
+[[rune-text-types.clarify.git]]
 path = "LICENSE"
 license = "MIT"
 checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
@@ -133,74 +322,110 @@ path = "LICENSE"
 license = "MIT"
 checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
 
-[procwatch.clarify]
+[rune-unix.clarify]
 license = "MIT"
-[[procwatch.clarify.git]]
+[[rune-unix.clarify.git]]
 path = "LICENSE"
 license = "MIT"
 checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
 
-# Registry crates whose packaged license file cargo-about cannot match on its own,
-# or which ship none while the upstream repository at the published commit does.
-[objc-sys.clarify]
+[rune-vector.clarify]
 license = "MIT"
-[[objc-sys.clarify.git]]
-path = "LICENSE.txt"
-license = "MIT"
-checksum = "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5"
-
-[taffy.clarify]
-license = "MIT"
-[[taffy.clarify.git]]
+[[rune-vector.clarify.git]]
 path = "LICENSE"
 license = "MIT"
-checksum = "f97daf1a0124413dccf399a4e6626b4b74acd05282f80b6d64ac82225650b77a"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
 
-[profiling.clarify]
-license = "MIT OR Apache-2.0"
-[[profiling.clarify.git]]
-path = "LICENSE-MIT"
+[rune-vk-ffi.clarify]
 license = "MIT"
-checksum = "c8167fdeeed46d3f244d3f85c5bf998ce889343691c32be2c61a8bc4b5c08333"
-
-[accesskit.clarify]
-license = "MIT OR Apache-2.0"
-[[accesskit.clarify.git]]
-path = "LICENSE-MIT"
-license = "MIT"
-checksum = "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-
-[accesskit_consumer.clarify]
-license = "MIT OR Apache-2.0"
-[[accesskit_consumer.clarify.git]]
-path = "LICENSE-MIT"
-license = "MIT"
-checksum = "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-
-[wayland-protocols-plasma.clarify]
-license = "MIT"
-[[wayland-protocols-plasma.clarify.files]]
-path = "LICENSE.txt"
-license = "MIT"
-checksum = "1cb6f4dee8c649f175736380495f0af0c753c87f22d50931692968bb24bf2161"
-
-[libm.clarify]
-license = "MIT"
-[[libm.clarify.files]]
-path = "LICENSE.txt"
-license = "MIT"
-checksum = "3823dda7cf046602f4b4e77ec8e227863dc4736037cc85bb33d9f19febe16bb7"
-
-[dpi.clarify]
-license = "Apache-2.0 AND MIT"
-[[dpi.clarify.files]]
+[[rune-vk-ffi.clarify.git]]
 path = "LICENSE"
-license = "Apache-2.0"
-checksum = "6dc0e068dcf3a5bc8e054205b85b7720e1d49265bbc64bf515d2cf79197df69a"
-[[dpi.clarify.files]]
-path = "LICENSE-LIBM-MIT"
 license = "MIT"
-checksum = "9eff396a99bafd208e7126602420d6864f6066c08b84485a5b032320a9c01997"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-wayland.clarify]
+license = "MIT"
+[[rune-wayland.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-webp.clarify]
+license = "MIT"
+[[rune-webp.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-wgsl.clarify]
+license = "MIT"
+[[rune-wgsl.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-wgsl-gpu.clarify]
+license = "MIT"
+[[rune-wgsl-gpu.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-window.clarify]
+license = "MIT"
+[[rune-window.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-x11.clarify]
+license = "MIT"
+[[rune-x11.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-xkb.clarify]
+license = "MIT"
+[[rune-xkb.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+[rune-unicode.clarify]
+license = "MIT"
+[[rune-unicode.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+
+# Two Rune crates also carry adapted code or fonts under a second license.
+
+[rune-svg.clarify]
+license = "MIT AND BSD-3-Clause"
+[[rune-svg.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+[[rune-svg.clarify.git]]
+path = "crates/rune-svg/LICENSE-BSD-3-CLAUSE"
+license = "BSD-3-Clause"
+checksum = "5fb1e4a535731721f4ce7d0518479f928a154abb12147a958e372055bd1639d9"
+
+[rune-text-fonts.clarify]
+license = "MIT AND OFL-1.1"
+[[rune-text-fonts.clarify.git]]
+path = "LICENSE"
+license = "MIT"
+checksum = "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+[[rune-text-fonts.clarify.git]]
+path = "crates/rune-text-fonts/assets/Inter-LICENSE.txt"
+license = "OFL-1.1"
+checksum = "262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a"
+[[rune-text-fonts.clarify.git]]
+path = "crates/rune-text-fonts/assets/IBMPlexMono-LICENSE.txt"
+license = "OFL-1.1"
+checksum = "7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da"
 
 [litze-desktop.clarify]
 license = "MIT"
